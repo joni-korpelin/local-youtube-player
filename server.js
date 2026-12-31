@@ -258,6 +258,51 @@ function countVotes() {
 }
 setInterval(countVotes, 5_000).unref();
 
+// ---------- GIF search ----------
+
+// Reads Tenor's public search page, which needs no key. It isn't meant for programs, so it can change
+// without warning; the chat works without it.
+const GIF_RESULTS = 24;
+const gifSearches = new Map(); // query -> { at, results }
+const offeredGifs = new Map(); // id -> { url, w, h }: only these can be sent to the TV
+
+async function searchGifs(query) {
+  const key = query.toLowerCase();
+  const known = gifSearches.get(key);
+  if (known && Date.now() - known.at < SEARCH_FRESH_MS) return known.results;
+
+  let found;
+  try {
+    const res = await fetch(`https://tenor.com/search/${encodeURIComponent(query)}-gifs`, {
+      headers: { 'User-Agent': 'Mozilla/5.0', 'Accept-Language': 'en' },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) throw new Error(`GIF search answered ${res.status}`);
+    const data = (await res.text()).match(/<script id="store-cache"[^>]*>([\s\S]*?)<\/script>/)?.[1];
+    if (!data) throw new Error('GIF search: the page has changed');
+    found = Object.values(JSON.parse(data).universal.search).flatMap((search) => search.results);
+  } catch (err) {
+    console.warn(err.message);
+    throw new UserError('GIF search isn’t working right now. Messages still work.');
+  }
+
+  const isTenors = (file) => /^https:\/\/media1?\.tenor\.com\/[\w./-]+$/.test(file?.url ?? '');
+  const results = [];
+  for (const { id, media_formats: files = {}, content_description: about } of found) {
+    const big = [files.webp, files.gif].find(isTenors);
+    const small = [files.tinywebp, files.tinygif].find(isTenors);
+    const [w, h] = big?.dims ?? [];
+    if (!small || !(w > 0 && h > 0) || results.length === GIF_RESULTS) continue;
+    offeredGifs.delete(String(id)); // so that it counts as new again
+    offeredGifs.set(String(id), { url: big.url, w, h });
+    results.push({ id: String(id), preview: small.url, about: clean(about, 120) });
+  }
+  while (offeredGifs.size > 6000) offeredGifs.delete(offeredGifs.keys().next().value); // the oldest
+  gifSearches.set(key, { at: Date.now(), results });
+  if (gifSearches.size > 200) gifSearches.delete(gifSearches.keys().next().value);
+  return results;
+}
+
 // ---------- chat and emoji reactions ----------
 
 // Both only pass through to the TV. Chat messages aren't kept anywhere; emojis are counted for the awards.
@@ -269,7 +314,9 @@ function tellTv(event, data) {
 
 const MAX_CHAT_LENGTH = 120;
 const CHAT_AGAIN_AFTER_MS = 2_000;
+const GIF_AGAIN_AFTER_MS = 10_000; // they cover more of the video
 const lastChat = new Map(); // clientId -> when
+const lastGif = new Map(); // clientId -> when
 
 // Ideas from guests, one line each, for the host to read. Nothing acts on them.
 const MAX_SUGGESTION_LENGTH = 300;
@@ -633,19 +680,37 @@ const actions = {
     return {};
   },
 
-  chat({ text, name }, who) {
+  async gifs({ query }, who) {
+    if (!who.clientId || !(who.host || guests().has(who.clientId))) {
+      throw new UserError('Reload the page and try again.');
+    }
+    const words = clean(String(query ?? '').replace(/[\\/?#%.]+/g, ' '), 60);
+    if (!words) throw new UserError('Type what the GIF should be about.');
+    if (Date.now() - (lastSearch.get(who.clientId) ?? 0) < 1000) throw new UserError('One moment, then search again.');
+    lastSearch.set(who.clientId, Date.now());
+    return { results: await searchGifs(words) };
+  },
+
+  // gif: the id of a search result, with or without a text
+  chat({ text, gif, name }, who) {
     if (!who.clientId || !(who.host || guests().has(who.clientId))) {
       throw new UserError('Reload the page and try again.');
     }
     const message = clean(text, MAX_CHAT_LENGTH);
-    if (!message) throw new UserError('Write something first.');
+    const picture = gif ? offeredGifs.get(String(gif)) : null;
+    if (gif && !picture) throw new UserError('Search for that GIF again, then send it.');
+    if (!message && !picture) throw new UserError('Write something first.');
+    if (picture && Date.now() - (lastGif.get(who.clientId) ?? 0) < GIF_AGAIN_AFTER_MS) {
+      throw new UserError('One GIF every 10 seconds. Try again in a moment.');
+    }
     if (Date.now() - (lastChat.get(who.clientId) ?? 0) < CHAT_AGAIN_AFTER_MS) {
       throw new UserError('One moment, then send the next one.');
     }
-    if (!tellTv('chat', { name: clean(name, 30) || 'Someone', text: message })) {
+    if (!tellTv('chat', { name: clean(name, 30) || 'Someone', text: message, gif: picture })) {
       throw new UserError('The TV isn’t connected right now. Try again in a moment.');
     }
     lastChat.set(who.clientId, Date.now());
+    if (picture) lastGif.set(who.clientId, Date.now());
     return {};
   },
 

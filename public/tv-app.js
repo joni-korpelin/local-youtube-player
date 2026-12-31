@@ -90,6 +90,8 @@ const css = `
     -webkit-text-stroke: .9vh #1b1024; paint-order: stroke fill; will-change: transform;
   }
   #chat b { color: var(--accent); }
+  #chat .gif { display: flex; align-items: center; gap: 1.2vw; }
+  #chat img { height: 23vh; width: auto; border-radius: 1.4vh; }
   #tomatoes { position: fixed; inset: 0 0 13vh 0; overflow: hidden; pointer-events: none; }
   #tomatoes > * { position: absolute; }
   .tomato { font-size: 16vh; line-height: 1; margin: -8vh 0 0 -8vh; }
@@ -517,22 +519,30 @@ export function mount(root, core) {
     clearTimeout(chatTimer);
     while (unsaid.length) {
       const now = performance.now();
-      const free = laneFreeAt.flatMap((at, lane) => (at <= now ? [lane] : []));
+      const { name, text, img } = unsaid[0];
+      const height = img ? 2 : 1; // in lanes
+      // When each place it fits in is free, from the top down
+      const freeAt = laneFreeAt.slice(height - 1).map((_, lane) => Math.max(...laneFreeAt.slice(lane, lane + height)));
+      const free = freeAt.flatMap((at, lane) => (at <= now ? [lane] : []));
       if (!free.length) {
-        chatTimer = setTimeout(rollMessages, Math.min(...laneFreeAt) - now + 20);
+        chatTimer = setTimeout(rollMessages, Math.min(...freeAt) - now + 20);
         return;
       }
       const lane = free[Math.floor(Math.random() * free.length)];
-      const { name, text } = unsaid.shift();
+      unsaid.shift();
       const line = document.createElement('p');
       const who = document.createElement('b');
       who.textContent = `${name}: `;
       line.append(who, text);
+      if (img) {
+        line.className = 'gif';
+        line.append(img);
+      }
       line.style.top = `${5 + lane * 12.5}vh`;
       $('chat').append(line);
       const width = line.offsetWidth;
       const speed = (innerWidth * CHAT_SPEED) / 1000; // pixels a millisecond
-      laneFreeAt[lane] = now + (width + innerWidth * 0.05) / speed; // once its end is on screen
+      laneFreeAt.fill(now + (width + innerWidth * 0.05) / speed, lane, lane + height); // once its end is on screen
       line.animate(
         [{ transform: `translateX(${innerWidth}px)` }, { transform: `translateX(${-width}px)` }],
         (innerWidth + width) / speed,
@@ -540,9 +550,21 @@ export function mount(root, core) {
     }
   }
 
-  events.addEventListener('chat', (e) => {
+  // Gives the picture once it can be shown, or null if it doesn't arrive in time.
+  function loadGif({ url, w, h }) {
+    const img = new Image(w, h);
+    img.alt = '';
+    img.src = url;
+    const tooLate = new Promise((resolve) => setTimeout(resolve, 10_000, null));
+    return Promise.race([img.decode().then(() => img, () => null), tooLate]);
+  }
+
+  events.addEventListener('chat', async (e) => {
     if (!core.started) return;
-    unsaid = [...unsaid, JSON.parse(e.data)].slice(-100);
+    const { name, text, gif } = JSON.parse(e.data);
+    const img = gif ? await loadGif(gif) : null;
+    if (listening.signal.aborted || !(text || img)) return;
+    unsaid = [...unsaid, { name, text, img }].slice(-100);
     rollMessages();
   }, { signal: listening.signal });
 
@@ -668,7 +690,18 @@ export function mount(root, core) {
     call('progress', { id, ...rest }).catch(() => {});
   }
 
+  // YouTube turns subtitles on by itself, often translated ones, depending on how the browser on the
+  // TV computer is set. There is no setting against it, so keep choosing "no subtitles". Asking first
+  // whether they are on doesn't work: the player leaves out translated ones.
+  // YouTube doesn't document this option. If it goes away, the subtitles come back and nothing else breaks.
+  function hideSubtitles() {
+    try {
+      core.player?.setOption('captions', 'track', {});
+    } catch { /* the player isn't ready yet */ }
+  }
+
   function tick() {
+    hideSubtitles();
     if (leaving) return; // the old song's time stays up while it is dragged off
     const { current } = state;
     const video = core.player?.getVideoData?.();

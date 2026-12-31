@@ -95,8 +95,15 @@
   #reactions i { position: absolute; inset: 0; display: grid; place-content: center; font-style: normal; pointer-events: none; }
   #chatBox { margin-top: 28px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; }
   #chatBox h2 { margin: 0; }
-  #chat, #suggest { grid-template-columns: 1fr auto; gap: 8px; margin-top: 10px; }
-  #chatSend, #suggestSend { background: var(--panel); color: var(--text); border: 1px solid var(--line); padding: 0 18px; font-weight: 600; }
+  #chat, #suggest, #gifSearch { grid-template-columns: 1fr auto; gap: 8px; margin-top: 10px; }
+  #chat { grid-template-columns: 1fr auto auto; }
+  #chat input, #gifSearch input { min-width: 0; }
+  #gifButton[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+  #gifResults { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 55vh; overflow-y: auto; border-radius: 10px; margin: 6px 0; }
+  #gifResults button { padding: 0; overflow: hidden; aspect-ratio: 1; background: var(--panel); border-radius: 10px; }
+  #gifResults img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  #gifResults button:disabled { opacity: .5; }
+  #gifButton, #gifSearch button, #chatSend, #suggestSend { background: var(--panel); color: var(--text); border: 1px solid var(--line); padding: 0 18px; font-weight: 600; }
   #chatNote, #suggestNote { min-height: 1.4em; }
   #offline { background: var(--bad); color: #330a04; border-radius: 12px; padding: 10px 14px; margin-bottom: 16px; }
 </style>
@@ -147,8 +154,19 @@
     <form id="chat">
       <input id="chatText" type="text" maxlength="120" autocomplete="off" enterkeyhint="send"
              placeholder="Write a message" aria-label="Message to show on the TV">
+      <button id="gifButton" type="button" aria-expanded="false" aria-controls="gifs">GIF</button>
       <button id="chatSend">Send</button>
     </form>
+    <div id="gifs" hidden>
+      <form id="gifSearch">
+        <input id="gifText" type="text" maxlength="60" autocomplete="off" enterkeyhint="search"
+               placeholder="Search for a GIF" aria-label="Search for a GIF">
+        <button>Search</button>
+      </form>
+      <p class="by" id="gifNote" role="status"></p>
+      <div id="gifResults"></div>
+      <p class="by">GIFs from Tenor</p>
+    </div>
     <p class="by" id="chatNote" role="status">Your message rolls across the TV with your name.</p>
   </section>
 
@@ -382,7 +400,7 @@
   let outdated = false;
   function updateWhenIdle() {
     const typing = document.activeElement?.tagName === 'INPUT';
-    if (outdated && !typing && !$('link').value && !$('add').disabled && !$('chatText').value && !$('suggestText').value && $('results').hidden) location.reload();
+    if (outdated && !typing && !$('link').value && !$('add').disabled && !$('chatText').value && !$('suggestText').value && $('gifs').hidden && $('results').hidden) location.reload();
   }
   document.addEventListener('focusout', () => setTimeout(updateWhenIdle, 500));
 
@@ -435,27 +453,78 @@
       clearTimeout(timer);
       if (text !== usual) timer = setTimeout(() => tell(usual), 5_000);
     };
-    $(form).addEventListener('submit', async (e) => {
-      e.preventDefault();
+    async function send(extra = {}) {
       const text = $(field).value;
-      if (sending || !text.trim()) return;
+      if (sending || !(text.trim() || extra.gif)) return false;
       const name = $('name').value.trim();
       store.set('name', name);
       sending = true;
       try {
-        await post(action, { text, name });
+        await post(action, { text, name, ...extra });
         if ($(field).value === text) $(field).value = '';
         tell(thanks);
+        return true;
       } catch (err) {
         tell(err.message, true);
+        return false;
       } finally {
         sending = false;
       }
-    });
+    }
+    $(form).addEventListener('submit', (e) => { e.preventDefault(); send(); });
+    return send;
   }
 
-  sender('chat', 'chat', 'chatText', 'chatNote', 'On its way to the TV.');
+  const sendChat = sender('chat', 'chat', 'chatText', 'chatNote', 'On its way to the TV.');
   sender('suggest', 'suggest', 'suggestText', 'suggestNote', 'Thanks! The host will take a look.');
+
+  // ---------- GIFs: tap one to send it, along with anything written in the message field ----------
+
+  function openGifs(open) {
+    $('gifs').hidden = !open;
+    $('gifButton').setAttribute('aria-expanded', open);
+    if (open && !$('gifResults').children.length) findGifs('party');
+  }
+
+  function gifButton({ id, preview, about }) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('aria-label', `Send: ${about}`);
+    const img = document.createElement('img');
+    img.src = preview;
+    img.alt = '';
+    img.loading = 'lazy';
+    button.append(img);
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      if (await sendChat({ gif: id })) openGifs(false);
+      button.disabled = false;
+    });
+    return button;
+  }
+
+  let gifSearchNumber = 0;
+  async function findGifs(query) {
+    const number = ++gifSearchNumber;
+    $('gifNote').textContent = 'Searching…';
+    try {
+      const { results } = await post('gifs', { query });
+      if (number !== gifSearchNumber) return; // a newer search is on its way
+      $('gifResults').replaceChildren(...results.map(gifButton));
+      $('gifResults').scrollTop = 0;
+      $('gifNote').textContent = results.length ? 'Tap a GIF to send it to the TV.' : 'Nothing found. Try other words.';
+    } catch (err) {
+      if (number === gifSearchNumber) $('gifNote').textContent = err.message;
+    }
+  }
+
+  $('gifButton').addEventListener('click', () => openGifs($('gifs').hidden));
+  $('gifSearch').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!$('gifText').value.trim()) return;
+    $('gifText').blur(); // puts the phone's keyboard away
+    findGifs($('gifText').value);
+  });
 
   // ---------- emoji reactions ----------
 

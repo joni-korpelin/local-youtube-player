@@ -7,7 +7,7 @@ A shared YouTube playlist for a party. Everyone on the same wifi opens a page on
 - Like the current song (bananas dance on the TV) or vote to skip it (tomatoes, then a hook drags it off the stage)
 - Jump the queue with one song an hour
 - Send emojis that float up over the video, as many as you can tap
-- Write messages that roll across the TV
+- Write messages and send GIFs that roll across the TV
 - The TV shows what's playing, how long it is, what's next, who added it and how to join the wifi
 - Awards for the end of the night at `http://tv.local/awards`
 
@@ -59,6 +59,7 @@ While the server runs, it keeps the Mac from falling asleep, also when the scree
 | Skip the current song | **Vote to skip**. It's skipped when more than half of the guests have voted. |
 | Send an emoji to the TV | Tap it, as fast and as often as you like. |
 | Write on the TV | Type a message under **Chat on the TV** and press **Send**. It rolls across the screen with your name, and isn't shown on phones or saved. |
+| Send a GIF to the TV | Press **GIF** in the chat box, search, and tap one. Anything written in the message field goes along with it. One every 10 seconds. |
 | Suggest a feature | Use the field at the bottom of the page. Only the host sees it. |
 
 At most every third song that plays is a jumped one: after each of them, at least two others get their turn first. If several people jump, their songs go in the order they were added. The list always shows the order the songs will really play in. Jumped songs are marked in yellow with ⚡ and say how many songs play first. Nobody loses their jump on a song that would have played just as soon without it, that they remove before it plays, or that YouTube refuses to play.
@@ -108,6 +109,7 @@ These are in the code:
 | Wait before jumping the queue again | `JUMP_AGAIN_AFTER_MS` in `server.js` | 1 hour |
 | Other songs between two jumped ones | `SONGS_BETWEEN_JUMPS` in `server.js` | 2 |
 | Wait between two messages from the same guest | `CHAT_AGAIN_AFTER_MS` in `server.js` | 2 seconds |
+| Wait between two GIFs from the same guest | `GIF_AGAIN_AFTER_MS` in `server.js` | 10 seconds |
 | How fast messages roll | `CHAT_SPEED` in `public/tv-app.js` | 0.14 screen widths a second |
 | Wait before voting again after taking a vote back | `VOTE_AGAIN_AFTER_MS` in `server.js` | 1 minute |
 | When a video counts as long | `LONG_VIDEO_S` in `public/index.html` and `public/tv-app.js` | 10 minutes |
@@ -146,11 +148,15 @@ The server holds the queue and decides what plays. The TV page plays it with You
 
 **Animations.** The TV page and the awards always play their animations, even on a computer that is set to reduce motion (Windows: Settings > Accessibility > Visual effects > Animation effects). The guests' page follows each phone's own setting.
 
+**Subtitles.** YouTube likes to turn on subtitles and translate them by itself. The TV page keeps switching them off, whatever the browser on that computer prefers.
+
 **Emojis.** Phones bundle quick taps into one message and the server bundles the phones, so the TV gets at most ten messages a second however hard people tap. The TV draws up to 800 emojis at once. To change the choice of emojis, edit `EMOJIS` in `public/index.html`.
 
 **Who is who.** There are no accounts. Each browser gets a random ID that it keeps, and votes, likes and jumps are tied to that. Someone who opens the page in another browser or a private tab counts as a new guest.
 
 **Search.** It uses the same request as YouTube's own website, because the official search needs a Google key and has a low daily limit. It's undocumented, so YouTube can change it at any time. Pasting links doesn't depend on it.
+
+**GIFs.** The search reads the public search page of [Tenor](https://tenor.com), which needs no key. It isn't meant for programs, so it can stop working without warning; messages don't depend on it. Phones and the TV load the pictures straight from Tenor. Only GIFs from the search can be sent, not links to other pictures.
 
 **Saving.** The queue is written to `queue.json` whenever it changes. Votes and likes are saved along with it, at the latest when the server stops. So is every song that has been on the TV, with who liked it, who voted to skip it and how many emojis it got, for the awards. Delete the file while the server is stopped to start with an empty queue and no history.
 
@@ -175,6 +181,7 @@ Open pages notice changed files within a couple of seconds:
 | "Port 8080 is already in use" | The server is probably already running. Otherwise: `PORT=8090 npm start` |
 | Many videos are skipped with "YouTube wouldn't play it here" | Open the TV page as `http://tv.local/tv`, not with the numeric address. YouTube refuses most music videos on pages opened by a number. |
 | One video is skipped like that | Its owner doesn't allow playing it outside YouTube. Try another upload of the song. |
+| GIF search isn't working | Tenor has probably changed its page; see `searchGifs` in `server.js`. |
 | Search isn't working | Paste links instead. If it stays broken, YouTube has probably changed its search; see `searchYouTube` in `server.js`. |
 
 ## Without a Mac
