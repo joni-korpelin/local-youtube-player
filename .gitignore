@@ -1,0 +1,11 @@
+node_modules/
+
+# the wifi password
+wifi.json
+
+# the saved queue, with guests' names
+queue.json
+queue.json.tmp
+
+# guests' ideas
+suggestions.txt

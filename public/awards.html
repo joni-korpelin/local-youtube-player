@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TV queue: awards</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #1b1024; --text: #f6effa; --dim: #b9a6c7; --line: #452e57; --accent: #c8f542; --on-accent: #1b2400;
+    --yellow: #ffdc3a; --red: #ff9d8f;
+    --u: min(1vh, 1.5vw); /* one size for everything, so a phone and a TV both fit */
+  }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { background: var(--bg); color: var(--text); font: calc(2.6 * var(--u))/1.3 ui-rounded, system-ui, sans-serif; overflow-x: hidden; }
+  button { font: inherit; font-weight: 700; cursor: pointer; border-radius: calc(1.6 * var(--u)); border: 1px solid var(--line); background: none; color: var(--text); padding: calc(1.4 * var(--u)) calc(3 * var(--u)); min-height: 44px; }
+  button.main { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  :focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+
+  main { min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; }
+  #stage { display: grid; place-content: center; justify-items: center; text-align: center; gap: calc(2.4 * var(--u)); padding: calc(5 * var(--u)) 5vw calc(2 * var(--u)); position: relative; z-index: 1; min-width: 0; }
+  nav { display: flex; justify-content: center; gap: calc(1.6 * var(--u)); padding: calc(3 * var(--u)) 4vw calc(4 * var(--u)); position: relative; z-index: 1; }
+
+  h1 { font-size: calc(13 * var(--u)); line-height: 1; font-weight: 900; letter-spacing: -.04em; color: var(--accent); text-wrap: balance; }
+  .about { font-size: calc(4 * var(--u)); color: var(--dim); }
+  .award { font-size: calc(4.4 * var(--u)); font-weight: 800; color: var(--accent); }
+  .totals { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(2 * var(--u)) calc(6 * var(--u)); margin-top: calc(2 * var(--u)); }
+  .totals div { color: var(--dim); }
+  .totals b { display: block; font-size: calc(7 * var(--u)); line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; }
+
+  .winners { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(2 * var(--u)) calc(3 * var(--u)); max-width: 90vw; }
+  .winner { min-width: 0; animation: pop .55s cubic-bezier(.2, 1.7, .5, 1) backwards; }
+  .winner .name { font-size: calc(12 * var(--u)); line-height: 1.05; font-weight: 900; letter-spacing: -.03em; overflow-wrap: anywhere; text-wrap: balance; }
+  .winners.several .name { font-size: calc(7 * var(--u)); }
+  .winners.several .winner:not(.song) { border: 2px solid var(--line); border-radius: calc(2.4 * var(--u)); padding: calc(1.2 * var(--u)) calc(3.4 * var(--u)) calc(1.8 * var(--u)); }
+  .winner img { height: calc(34 * var(--u)); aspect-ratio: 16/9; object-fit: cover; border-radius: calc(2 * var(--u)); background: #000; display: block; margin: 0 auto calc(2 * var(--u)); }
+  .winners.several img { height: calc(18 * var(--u)); }
+  .winner.song { max-width: calc(110 * var(--u)); }
+  .winners.several .song { max-width: calc(44 * var(--u)); }
+  .winner.song .name { font-size: calc(5.6 * var(--u)); line-height: 1.12; letter-spacing: -.02em; }
+  .winners.several .song .name { font-size: calc(3.4 * var(--u)); }
+  .winner .by, .more { color: var(--dim); font-size: calc(3 * var(--u)); margin-top: calc(.8 * var(--u)); }
+  .result { font-size: calc(4.4 * var(--u)); font-weight: 800; padding: calc(.8 * var(--u)) calc(3 * var(--u)); border-radius: calc(1.6 * var(--u)); background: var(--yellow); color: #2b1d00; animation: pop .5s .35s cubic-bezier(.2, 1.7, .5, 1) backwards; }
+  .result.boo { background: var(--red); color: #330a04; }
+
+  table { border-collapse: collapse; text-align: left; font-size: calc(3 * var(--u)); }
+  td { padding: calc(1.3 * var(--u)) calc(2 * var(--u)); border-top: 1px solid var(--line); vertical-align: top; }
+  tr:first-child td { border-top: 0; }
+  td:first-child { color: var(--accent); font-weight: 800; white-space: nowrap; }
+  td:nth-child(2) { font-weight: 700; overflow-wrap: anywhere; }
+  td:last-child { color: var(--dim); white-space: nowrap; }
+  @media (max-width: 700px) {
+    tr { display: grid; border-top: 1px solid var(--line); padding: 12px 0; }
+    tr:first-child { border-top: 0; }
+    td { border: 0; padding: 1px 0; font-size: 1rem; white-space: normal !important; }
+  }
+
+  #effects { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+  #effects > * { position: absolute; }
+  .splat { width: calc(30 * var(--u)); margin: calc(-15 * var(--u)); animation: splat .22s ease-out backwards; }
+  .more.emojis { white-space: pre-wrap; color: var(--text); font-weight: 700; }
+  .confetti { top: -4vh; width: calc(1.8 * var(--u)); height: calc(2.8 * var(--u)); border-radius: 2px; }
+  .confetti.emoji { top: -14vh; width: auto; height: auto; font-size: calc(6 * var(--u)); font-style: normal; line-height: 1; }
+  /* Beside the winner on a TV. A phone has no room there, so they go behind the text, faded. */
+  .banana { bottom: 0; width: calc(26 * var(--u)); }
+  @media (max-aspect-ratio: 1/1) { .banana, .splat { opacity: .3; } }
+  @keyframes pop { from { transform: scale(0) rotate(-8deg); } }
+  @keyframes splat { from { scale: 2.4; opacity: 0; } }
+</style>
+</head>
+<body>
+<div id="effects" aria-hidden="true"></div>
+<main>
+  <div id="stage" aria-live="polite"></div>
+  <nav>
+    <button id="back" type="button" hidden>Back</button>
+    <button id="next" type="button" class="main" hidden></button>
+    <button id="full" type="button" hidden>Full screen</button>
+  </nav>
+</main>
+
+<script type="module">
+  import { BANANA, DANCE, SPLAT } from '/tv-app.js';
+
+  document.head.append(Object.assign(document.createElement('style'), { textContent: DANCE }));
+
+  const $ = (id) => document.getElementById(id);
+  const MOST_WINNERS = 4; // shown by name when many share a prize
+
+  // The titles and names come from guests and YouTube, so they only ever go in as text.
+  function el(tag, className, ...content) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.append(...content.filter((c) => c !== null));
+    return node;
+  }
+
+  let results = null;
+  let step = 0; // 0 is the opening, then two steps for each award (name, winner), then the list
+
+  async function load() {
+    const res = await fetch('/api/awards');
+    if (!res.ok) throw new Error(`The server answered ${res.status}`);
+    results = await res.json();
+  }
+
+  const lastStep = () => results.awards.length * 2 + 1;
+
+  function opening() {
+    const { songs, minutes, likes, votes, votedOff, emojis } = results.totals;
+    if (!results.awards.length) {
+      return [el('h1', '', 'No awards yet'), el('p', 'about', 'Songs count once they have been on the TV.')];
+    }
+    const time = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+    const total = (value, label) => el('div', '', el('b', '', String(value)), label);
+    return [
+      el('h1', '', 'The awards'),
+      el('p', 'about', 'What the night added up to'),
+      el('div', 'totals', total(songs, 'songs'), total(time, 'on the TV'), total(likes, 'likes'), total(votes, 'votes to skip'), total(votedOff, 'voted off'), total(emojis.toLocaleString('en-GB'), 'emojis')),
+    ];
+  }
+
+  function winnersOf(award) {
+    const shown = award.winners.slice(0, MOST_WINNERS);
+    const row = el('div', 'winners', ...shown.map((winner) => {
+      if (!winner.videoId) return el('div', 'winner', el('p', 'name', winner.name));
+      const picture = el('img');
+      picture.src = `https://i.ytimg.com/vi/${winner.videoId}/hqdefault.jpg`;
+      picture.alt = '';
+      return el('div', 'winner song', picture, el('p', 'name', winner.title), el('p', 'by', `Added by ${winner.addedBy}`));
+    }));
+    row.classList.toggle('several', shown.length > 1);
+    const more = award.winners.length - shown.length;
+    const emojis = award.winners.length === 1 && award.emojis?.map(([emoji, count]) => `${emoji} ${count.toLocaleString('en-GB')}`).join('   ');
+    return [row, more > 0 ? el('p', 'more', `and ${more} more`) : null, emojis ? el('p', 'more emojis', emojis) : null];
+  }
+
+  function list() {
+    const rows = results.awards.map((award) => {
+      const names = award.winners.slice(0, MOST_WINNERS).map((w) => w.title ?? w.name).join(' · ');
+      const more = award.winners.length - MOST_WINNERS;
+      return el('tr', '', el('td', '', award.name), el('td', '', more > 0 ? `${names} and ${more} more` : names), el('td', '', award.result));
+    });
+    return [el('p', 'award', 'Tonight’s winners'), el('table', '', el('tbody', '', ...rows))];
+  }
+
+  function show() {
+    const award = results.awards[Math.floor((step - 1) / 2)];
+    const isWinner = step > 0 && step < lastStep() && step % 2 === 0;
+    let content;
+    if (step === 0) content = opening();
+    else if (step === lastStep()) content = list();
+    else if (!isWinner) content = [el('h1', '', award.name), el('p', 'about', award.about)];
+    else content = [el('p', 'award', award.name), ...winnersOf(award), el('p', award.mood === 'tomatoes' ? 'result boo' : 'result', award.result)];
+    $('stage').replaceChildren(...content.filter(Boolean));
+
+    $('effects').replaceChildren();
+    if (isWinner) celebrate(award);
+
+    $('back').hidden = step === 0;
+    $('next').hidden = step === lastStep() || !results.awards.length;
+    $('next').textContent = step === 0 ? 'Start'
+      : !isWinner ? 'And the winner is…'
+      : step === lastStep() - 1 ? 'See all winners' : 'Next award';
+    $('full').hidden = !document.documentElement.requestFullscreen || Boolean(document.fullscreenElement);
+    scrollTo(0, 0);
+  }
+
+  async function go(to) {
+    if (step === 0 && to === 1) await load().catch(() => {}); // the page may have been open for hours
+    step = Math.min(Math.max(to, 0), results.awards.length ? lastStep() : 0);
+    show();
+  }
+
+  // ---------- effects ----------
+
+  function celebrate({ mood, emojis }) {
+    if (mood === 'tomatoes') return tomatoes();
+    if (mood === 'emojis') return confetti(emojis.map(([emoji]) => emoji));
+    if (mood === 'bananas' || mood === 'everything') bananas(mood === 'everything' ? 2 : 1);
+    if (mood === 'confetti' || mood === 'everything') confetti();
+  }
+
+  function bananas(perSide) {
+    for (let i = 0; i < perSide; i++) {
+      for (const side of ['left', 'right']) {
+        const banana = el('div', 'banana');
+        banana.innerHTML = BANANA;
+        banana.style[side] = `${1 + i * 13}vw`;
+        $('effects').append(banana);
+      }
+    }
+  }
+
+  // Around the edges, so that the winner can still be read.
+  function tomatoes() {
+    const spots = [[9, 20], [90, 16], [13, 78], [88, 74], [30, 6], [76, 98], [25, 97], [3, 50], [97, 46]];
+    spots.forEach(([x, y], i) => {
+      const splat = el('div', 'splat');
+      splat.innerHTML = SPLAT;
+      splat.style.left = `${x}%`;
+      splat.style.top = `${y}%`;
+      splat.style.rotate = `${(i * 77) % 360}deg`;
+      splat.style.animationDelay = `${i * 130}ms`;
+      $('effects').append(splat);
+    });
+  }
+
+  // Bits of paper, or the given emojis.
+  function confetti(emojis) {
+    const colors = ['#c8f542', '#ffdc3a', '#ff9d8f', '#23a6a0', '#f6effa'];
+    for (let i = 0; i < 110; i++) {
+      const bit = emojis ? el('i', 'confetti emoji', emojis[i % emojis.length]) : el('i', 'confetti');
+      bit.style.left = `${Math.random() * 100}%`;
+      if (!emojis) bit.style.background = colors[i % colors.length];
+      $('effects').append(bit);
+      const drift = (Math.random() - 0.5) * 20;
+      bit.animate(
+        [{ transform: 'none' }, { transform: `translate(${drift}vw, 124vh) rotate(${(Math.random() - 0.5) * 1800}deg)` }],
+        { duration: 2600 + Math.random() * 2600, delay: Math.random() * 1800, easing: 'cubic-bezier(.3, .2, .7, 1)', fill: 'both' },
+      ).onfinish = () => bit.remove();
+    }
+  }
+
+  // ---------- controls: the buttons, or Space and the arrow keys ----------
+
+  $('next').onclick = () => go(step + 1);
+  $('back').onclick = () => go(step - 1);
+  $('full').onclick = () => document.documentElement.requestFullscreen().catch(() => {});
+  document.addEventListener('fullscreenchange', () => { $('full').hidden = Boolean(document.fullscreenElement); });
+  document.addEventListener('keydown', (e) => {
+    if (!results || e.repeat) return;
+    const onPage = e.target === document.body; // a focused button handles these itself
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || (onPage && (e.key === ' ' || e.key === 'Enter'))) go(step + 1);
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(step - 1);
+  });
+
+  try {
+    await load();
+    show();
+  } catch {
+    $('stage').replaceChildren(el('h1', '', 'Can’t load the awards'), el('p', 'about', 'Is the server running? Reload the page to try again.'));
+  }
+</script>
+</body>
+</html>

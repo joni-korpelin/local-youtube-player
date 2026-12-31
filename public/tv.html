@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TV queue: player</title>
+<style>html { background: #1b1024; }</style>
+</head>
+<body>
+  <!-- Moving or reloading this would stop the music, so it stays put while tv-app.js is swapped. -->
+  <div id="playerBox" class="off"><div id="player"></div></div>
+
+<script>
+  // The part of the TV page that never reloads: the player, the permission to play sound,
+  // and the live connection. Everything else is in tv-app.js, which can be replaced mid-song.
+  const core = {
+    // crypto.randomUUID is unavailable over plain http, so build an id by hand.
+    tvId: [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''),
+    player: null,    // set once YouTube says it is ready
+    started: false,
+    loadedId: null,  // queue id of what the player was last given
+    doneId: null,    // queue id that ended or failed, until the server moves on
+    knownIds: null,
+  };
+  let app = null;
+  let appVersion = null;
+  let latest = null;
+  let swapping = false;
+
+  // Bring in the new version next to the old one, and only drop the old one once the new one works.
+  async function swapApp() {
+    if (swapping) return;
+    swapping = true;
+    while (appVersion !== latest.version) {
+      const version = latest.version;
+      appVersion = version; // also when it fails: wait for the next change instead of retrying a broken file
+      const root = document.createElement('div');
+      try {
+        const { mount } = await import(`/tv-app.js?v=${version}`);
+        document.body.append(root);
+        const next = mount(root, core);
+        next.update(latest);
+        app?.unmount();
+        app = next;
+      } catch (err) {
+        root.remove();
+        console.error('Kept the previous TV page, the new one is broken:', err);
+      }
+    }
+    swapping = false;
+  }
+
+  const events = new EventSource(`/api/events?tv=${core.tvId}`);
+  events.addEventListener('state', (e) => {
+    latest = JSON.parse(e.data);
+    if (latest.version !== appVersion) swapApp();
+    app?.update(latest);
+  });
+  events.addEventListener('notice', (e) => app?.notice(JSON.parse(e.data).message));
+
+  window.onYouTubeIframeAPIReady = () => {
+    const player = new YT.Player('player', {
+      width: '100%', height: '100%',
+      playerVars: { autoplay: 1, playsinline: 1, rel: 0, origin: location.origin },
+      events: {
+        onReady: () => { core.player = player; if (latest) app?.update(latest); },
+        onStateChange: (e) => { if (e.data === YT.PlayerState.ENDED) app?.playerEnded(); },
+        onError: (e) => { console.warn('YouTube player error', e.data); app?.playerFailed(); },
+      },
+    });
+  };
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>

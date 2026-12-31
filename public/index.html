@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1024">
+<title>TV queue</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #1b1024; --panel: #2a1a37; --line: #452e57;
+    --text: #f6effa; --dim: #b9a6c7; --accent: #c8f542; --on-accent: #1b2400; --bad: #ff9d8f; --jump: #ffdc3a;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 17px/1.4 ui-rounded, system-ui, sans-serif;
+    max-width: 34rem; margin: 0 auto;
+    padding: calc(20px + env(safe-area-inset-top)) 16px calc(32px + env(safe-area-inset-bottom));
+  }
+  h1 { font-size: 1.75rem; line-height: 1.15; letter-spacing: -.02em; text-wrap: balance; }
+  h2 { font-size: 1.05rem; margin: 32px 0 10px; }
+  h2 span { color: var(--dim); font-weight: 400; }
+
+  form { margin-top: 18px; display: grid; gap: 12px; }
+  label { display: grid; gap: 5px; font-size: .9rem; color: var(--dim); }
+  input {
+    font: inherit; font-size: 17px; color: var(--text); width: 100%; height: 50px; padding: 0 14px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  }
+  input::placeholder { color: #9781a7; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 12px; min-height: 44px; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .switch { grid-template-columns: auto 1fr; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+  .switch b { display: block; color: var(--text); font-size: 1rem; font-weight: 600; }
+  .switch small { font-size: .85rem; line-height: 1.3; display: block; }
+  .switch input { appearance: none; width: 52px; height: 32px; padding: 3px; border-radius: 16px; cursor: inherit; transition: background .15s; }
+  .switch input::before { content: ''; display: block; width: 24px; height: 24px; border-radius: 50%; background: var(--dim); transition: transform .15s; }
+  .switch input:checked { background: var(--accent); border-color: var(--accent); }
+  .switch input:checked::before { background: var(--on-accent); transform: translateX(20px); }
+  .switch:has(input:disabled) { cursor: default; }
+  .switch input:disabled, .switch input:disabled + span b { opacity: .55; }
+  .add { height: 54px; background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 1.1rem; }
+  .add:disabled { opacity: .6; cursor: default; }
+  #message { min-height: 1.4em; font-size: .95rem; color: var(--accent); }
+  #message.bad { color: var(--bad); }
+
+  ol { list-style: none; padding: 0; display: grid; gap: 8px; }
+  .item {
+    display: grid; grid-template-columns: 96px 1fr auto; gap: 12px; align-items: center;
+    background: var(--panel); border-radius: 12px; padding: 8px;
+  }
+  .item img { width: 96px; aspect-ratio: 16/9; object-fit: cover; border-radius: 7px; display: block; background: #000; }
+  .item div { min-width: 0; }
+  .title {
+    font-weight: 600; font-size: .97rem; line-height: 1.25; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .by { color: var(--dim); font-size: .85rem; margin-top: 2px; overflow-wrap: anywhere; }
+  .remove { background: none; color: var(--dim); padding: 0 10px; font-size: .9rem; }
+  .head { display: flex; justify-content: space-between; align-items: end; margin-bottom: 8px; }
+  .head h2 { margin: 20px 0 0; }
+  .thumb { position: relative; }
+  .length {
+    position: absolute; right: 4px; bottom: 4px; padding: 1px 5px; border-radius: 4px;
+    background: rgb(0 0 0 / .82); font-size: .78rem; font-weight: 600; font-variant-numeric: tabular-nums;
+  }
+  .length.long { color: var(--bad); }
+  .pick { background: var(--accent); color: var(--on-accent); font-weight: 700; padding: 0 16px; min-width: 72px; }
+  .pick:disabled { background: none; color: var(--dim); font-weight: 600; cursor: default; }
+  .by.bad { color: var(--bad); }
+  .playing { outline: 2px solid var(--accent); }
+  .jumped { background: #45341f; box-shadow: inset 5px 0 0 var(--jump); padding-left: 13px; }
+  .badge { color: var(--jump); font-size: .85rem; font-weight: 700; white-space: nowrap; }
+  .jumped .by { color: #e3d3b8; }
+  .empty { color: var(--dim); }
+  #progress { display: flex; align-items: center; gap: 12px; min-height: 24px; margin-top: 10px; }
+  #track { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  #played { height: 100%; width: 0; background: var(--accent); }
+  #time { font-size: .95rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #time.long { color: var(--bad); }
+  #vote { display: flex; gap: 8px; margin: 10px 0 8px; }
+  #vote button { flex: 1; min-height: 50px; background: var(--panel); color: var(--text); border: 1px solid var(--line); padding: 0 10px; font-weight: 600; }
+  #vote button:disabled { color: var(--dim); cursor: default; }
+  #likeButton[aria-pressed="true"]:disabled,
+  #vote button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  #reactions { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 14px; }
+  /* No double-tap zoom, pinching or text selection: these get hammered with two thumbs. */
+  #reactions button {
+    position: relative; height: 52px; padding: 0; font-size: 1.65rem; line-height: 1; background: var(--panel); border: 1px solid var(--line);
+    touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+  #reactions button:active { background: var(--line); }
+  #reactions i { position: absolute; inset: 0; display: grid; place-content: center; font-style: normal; pointer-events: none; }
+  #chatBox { margin-top: 28px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; }
+  #chatBox h2 { margin: 0; }
+  #chat, #suggest { grid-template-columns: 1fr auto; gap: 8px; margin-top: 10px; }
+  #chatSend, #suggestSend { background: var(--panel); color: var(--text); border: 1px solid var(--line); padding: 0 18px; font-weight: 600; }
+  #chatNote, #suggestNote { min-height: 1.4em; }
+  #offline { background: var(--bad); color: #330a04; border-radius: 12px; padding: 10px 14px; margin-bottom: 16px; }
+</style>
+</head>
+<body>
+  <p id="offline" role="status" hidden>Lost the TV computer. Check you’re on the same wifi. Reconnecting…</p>
+  <h1>Put a video on the TV</h1>
+
+  <form id="form">
+    <label>Search YouTube, or paste a link
+      <input id="link" type="text" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false"
+             placeholder="Song, artist or link" required>
+    </label>
+    <label>Your name
+      <input id="name" type="text" autocomplete="given-name" maxlength="30" placeholder="Shown on the TV">
+    </label>
+    <label class="switch">
+      <input id="jump" type="checkbox" role="switch" aria-describedby="jumpNote">
+      <span><b>⚡ Jump the queue</b><small id="jumpNote"></small></span>
+    </label>
+    <button class="add" id="add">Search</button>
+    <p id="message" role="status"></p>
+  </form>
+
+  <section id="results" hidden>
+    <div class="head">
+      <h2>Search results</h2>
+      <button class="remove" id="closeResults" type="button">Close</button>
+    </div>
+    <ol id="found"></ol>
+  </section>
+
+  <section id="nowSection" hidden>
+    <h2>On the TV now</h2>
+    <ol id="now"></ol>
+    <div id="progress"><div id="track"><div id="played"></div></div><span id="time"></span></div>
+    <div id="vote">
+      <button id="likeButton" type="button" aria-pressed="false">🍌 Like</button>
+      <button id="voteButton" type="button" aria-pressed="false">Vote to skip</button>
+    </div>
+    <p class="by" id="tally"></p>
+    <p class="by">The TV shows your name when you like or vote.</p>
+    <div id="reactions" role="group" aria-label="Send an emoji to the TV"></div>
+  </section>
+
+  <section id="chatBox">
+    <h2>💬 Chat on the TV</h2>
+    <form id="chat">
+      <input id="chatText" type="text" maxlength="120" autocomplete="off" enterkeyhint="send"
+             placeholder="Write a message" aria-label="Message to show on the TV">
+      <button id="chatSend">Send</button>
+    </form>
+    <p class="by" id="chatNote" role="status">Your message rolls across the TV with your name.</p>
+  </section>
+
+  <h2>Up next <span id="count"></span></h2>
+  <ol id="queue"></ol>
+  <p class="empty" id="empty" hidden></p>
+
+  <h2>Got an idea for this app?</h2>
+  <form id="suggest">
+    <input id="suggestText" type="text" maxlength="300" autocomplete="off" enterkeyhint="send"
+           placeholder="Suggest a feature" aria-label="Your suggestion">
+    <button id="suggestSend">Send</button>
+  </form>
+  <p class="by" id="suggestNote" role="status">Only the host sees this. It doesn’t go on the TV.</p>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+
+  // Private mode can refuse storage; the page still works, just without memory.
+  const store = {
+    get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch {} },
+  };
+
+  // crypto.randomUUID is unavailable over plain http, so build an id by hand.
+  let clientId = store.get('clientId');
+  if (!clientId) {
+    clientId = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    store.set('clientId', clientId);
+  }
+  $('name').value = store.get('name') ?? '';
+
+  function say(text, bad = false) {
+    $('message').textContent = text;
+    $('message').classList.toggle('bad', bad);
+  }
+
+  async function post(action, body) {
+    let res;
+    try {
+      res = await fetch(`/api/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, clientId }),
+      });
+    } catch {
+      throw new Error('Couldn’t reach the TV computer. Are you on the same wifi?');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Something went wrong. Try again.');
+    return data;
+  }
+
+  // One field for both: anything that looks like an address is added, the rest is searched for.
+  const isLink = (text) => /https?:\/\/|youtu\.be\/|youtube\.com\//i.test(text);
+  function labelButton() {
+    $('add').textContent = !isLink($('link').value) ? 'Search' : $('jump').checked ? '⚡ Add and jump the queue' : 'Add to queue';
+  }
+  $('link').addEventListener('input', labelButton);
+
+  // Returns what to tell the guest about it.
+  async function add(link) {
+    const name = $('name').value.trim();
+    const jump = $('jump').checked;
+    store.set('name', name);
+    const { title, jumped, place } = await post('add', { link, name, jump });
+    if (!jump) return { title };
+    $('jump').checked = false; // so the next song doesn't use one by accident
+    labelButton();
+    if (!jumped) return { title, note: 'It plays just as soon without jumping, so you still have your jump.' };
+    const before = place - 1;
+    return { title, note: before ? `⚡ Jumped the queue. ${before} ${before === 1 ? 'song plays' : 'songs play'} first.` : '⚡ Jumped the queue. It plays next.' };
+  }
+
+  // ---------- jumping the queue ----------
+
+  let jumpAgainAt = 0;
+
+  function showJump() {
+    const minutes = Math.ceil((jumpAgainAt - Date.now()) / 60_000);
+    if (minutes > 0) $('jump').checked = false;
+    $('jump').disabled = minutes > 0;
+    $('jumpNote').textContent = minutes > 0 ? `You can do this again in ${minutes} min.` : 'One song an hour. At least two others play between jumps.';
+  }
+  setInterval(showJump, 5_000);
+  $('jump').addEventListener('change', () => { labelButton(); markQueued(); });
+
+  $('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = $('link').value;
+    $('add').disabled = true;
+    try {
+      if (isLink(text)) {
+        say('Adding…');
+        const { title, note } = await add(text);
+        $('link').value = '';
+        labelButton();
+        closeResults();
+        say(`Added “${title}”${note ? `. ${note}` : ''}`);
+      } else {
+        say('Searching…');
+        const { results } = await post('search', { query: text });
+        showResults(results);
+        say(results.length ? '' : 'Nothing found. Try other words.');
+        if (results.length) $('link').blur(); // puts the phone's keyboard away
+      }
+    } catch (err) {
+      say(err.message, true);
+    } finally {
+      $('add').disabled = false;
+    }
+  });
+
+  let queued = new Set(); // videos already playing or waiting
+
+  function showResults(results) {
+    $('found').replaceChildren(...results.map(resultRow));
+    $('results').hidden = !results.length;
+    markQueued();
+  }
+
+  function closeResults() {
+    showResults([]);
+  }
+  $('closeResults').onclick = () => {
+    closeResults();
+    $('link').value = '';
+    labelButton();
+    say('');
+  };
+
+  function resultRow(video) {
+    const li = document.createElement('li');
+    li.className = 'item';
+    li.dataset.videoId = video.videoId;
+    const thumb = document.createElement('div');
+    thumb.className = 'thumb';
+    const img = document.createElement('img');
+    img.src = `https://i.ytimg.com/vi/${video.videoId}/mqdefault.jpg`;
+    img.alt = '';
+    const length = document.createElement('span');
+    length.className = 'length';
+    length.textContent = video.length || 'Live';
+    length.classList.toggle('long', !video.seconds || video.seconds > LONG_VIDEO_S);
+    thumb.append(img, length);
+    const text = document.createElement('div');
+    const title = document.createElement('p');
+    title.className = 'title';
+    title.textContent = video.title;
+    const by = document.createElement('p');
+    by.className = 'by';
+    by.textContent = video.channel;
+    text.append(title, by);
+    const pick = document.createElement('button');
+    pick.className = 'pick';
+    pick.type = 'button';
+    pick.textContent = 'Add';
+    pick.setAttribute('aria-label', `Add ${video.title}`);
+    pick.onclick = async () => {
+      li.dataset.adding = 'yes';
+      pick.disabled = true;
+      pick.textContent = 'Adding…';
+      try {
+        const { note } = await add(`https://youtu.be/${video.videoId}`);
+        by.textContent = note ?? video.channel;
+        by.classList.remove('bad');
+        queued.add(video.videoId);
+      } catch (err) {
+        // Shown on the row itself: the message under the form may be scrolled out of sight.
+        by.textContent = err.message;
+        by.classList.add('bad');
+      }
+      delete li.dataset.adding;
+      markQueued();
+    };
+    li.append(thumb, text, pick);
+    return li;
+  }
+
+  function markQueued() {
+    for (const li of $('found').children) {
+      if (li.dataset.adding) continue; // an update came in meanwhile
+      const pick = li.querySelector('.pick');
+      pick.disabled = queued.has(li.dataset.videoId);
+      pick.textContent = pick.disabled ? 'Added' : $('jump').checked ? '⚡ Add' : 'Add';
+    }
+  }
+
+  // before: how many songs play first
+  function row(item, playing, before) {
+    const li = document.createElement('li');
+    li.className = playing ? 'item playing' : 'item';
+    const img = document.createElement('img');
+    img.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`;
+    img.alt = '';
+    const text = document.createElement('div');
+    const title = document.createElement('p');
+    title.className = 'title';
+    title.textContent = item.title;
+    const by = document.createElement('p');
+    by.className = 'by';
+    by.textContent = `Added by ${item.addedBy}`;
+    text.append(title, by);
+    if (item.jumped) {
+      li.classList.add('jumped');
+      const badge = document.createElement('p');
+      badge.className = 'badge';
+      badge.textContent = '⚡ Jumped';
+      text.prepend(badge);
+      // Two jumped songs never play in a row, so say why this one may not be first.
+      if (!playing) by.textContent += before ? `. ${before} ${before === 1 ? 'song plays' : 'songs play'} first.` : '. Plays next.';
+    }
+    li.append(img, text);
+    if (item.canRemove) {
+      const button = document.createElement('button');
+      button.className = 'remove';
+      button.textContent = playing ? 'Skip' : 'Remove';
+      button.setAttribute('aria-label', `${button.textContent} ${item.title}`);
+      button.onclick = async () => {
+        button.disabled = true;
+        try { await post('remove', { id: item.id }); } catch (err) { say(err.message, true); button.disabled = false; }
+      };
+      li.append(button);
+    }
+    return li;
+  }
+
+  // The server says which version of this page is current. Move to a new one by reloading,
+  // but never while someone is typing or has a link, message or suggestion waiting to be sent.
+  let loadedVersion = null;
+  let outdated = false;
+  function updateWhenIdle() {
+    const typing = document.activeElement?.tagName === 'INPUT';
+    if (outdated && !typing && !$('link').value && !$('add').disabled && !$('chatText').value && !$('suggestText').value && $('results').hidden) location.reload();
+  }
+  document.addEventListener('focusout', () => setTimeout(updateWhenIdle, 500));
+
+  let playing = null;
+  let voted = false;
+  let voteAgainAt = 0; // after taking a vote back there is a wait before the next one
+  let sendingVote = false;
+  function drawVoteButton() {
+    const seconds = Math.ceil((voteAgainAt - Date.now()) / 1000);
+    const waiting = !voted && seconds > 0;
+    $('voteButton').textContent = voted ? 'Take back vote' : waiting ? `Vote again in ${seconds} s` : 'Vote to skip';
+    $('voteButton').setAttribute('aria-pressed', voted);
+    $('voteButton').disabled = sendingVote || waiting;
+  }
+  setInterval(drawVoteButton, 1000);
+
+  function renderVote(current, skip) {
+    playing = current;
+    voted = Boolean(skip?.voted);
+    // Whoever added the song has a Skip button already, so they only see the count.
+    $('voteButton').hidden = !skip || current.canRemove;
+    voteAgainAt = Date.now() + (skip?.waitMs ?? 0);
+    drawVoteButton();
+    $('tally').textContent = skip ? `${skip.votes} of ${skip.needed} votes to skip` : '';
+  }
+  function renderLike(likes) {
+    const { count = 0, liked = false } = likes ?? {};
+    $('likeButton').textContent = `🍌 ${liked ? 'Liked' : 'Like'}${count ? ` (${count})` : ''}`;
+    $('likeButton').setAttribute('aria-pressed', liked);
+    $('likeButton').disabled = liked;
+  }
+  $('likeButton').onclick = async () => {
+    if (!playing) return;
+    const name = $('name').value.trim();
+    store.set('name', name);
+    $('likeButton').disabled = true;
+    try { await post('like', { id: playing.id, name }); } catch (err) { say(err.message, true); $('likeButton').disabled = false; }
+  };
+
+  // ---------- chat (only the TV shows it) and suggestions (only the host sees them) ----------
+
+  // A field with a Send button. What was written stays in the field if sending it fails.
+  function sender(action, form, field, note, thanks) {
+    let sending = false;
+    let timer = null;
+    const usual = $(note).textContent;
+    const tell = (text, bad = false) => {
+      $(note).textContent = text;
+      $(note).classList.toggle('bad', bad);
+      clearTimeout(timer);
+      if (text !== usual) timer = setTimeout(() => tell(usual), 5_000);
+    };
+    $(form).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = $(field).value;
+      if (sending || !text.trim()) return;
+      const name = $('name').value.trim();
+      store.set('name', name);
+      sending = true;
+      try {
+        await post(action, { text, name });
+        if ($(field).value === text) $(field).value = '';
+        tell(thanks);
+      } catch (err) {
+        tell(err.message, true);
+      } finally {
+        sending = false;
+      }
+    });
+  }
+
+  sender('chat', 'chat', 'chatText', 'chatNote', 'On its way to the TV.');
+  sender('suggest', 'suggest', 'suggestText', 'suggestNote', 'Thanks! The host will take a look.');
+
+  // ---------- emoji reactions ----------
+
+  const EMOJIS = ['🔥', '😂', '😍', '🤘', '🎉', '🍻', '💀', '😭', '🤮', '💩', '🍑', '👏'];
+  let taps = {}; // emoji -> taps not sent yet
+
+  function sendTaps() {
+    const sending = taps;
+    taps = {};
+    post('react', { taps: sending }).catch(() => {}); // a lost emoji isn't worth a message
+  }
+
+  function react(button) {
+    const emoji = button.dataset.emoji;
+    if (!Object.keys(taps).length) setTimeout(sendTaps, 120);
+    taps[emoji] = (taps[emoji] ?? 0) + 1;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const copy = document.createElement('i');
+    copy.textContent = emoji;
+    button.append(copy);
+    copy.animate(
+      [{ opacity: 1 }, { opacity: 0, transform: `translate(${(Math.random() - 0.5) * 50}px, -90px) scale(1.5)` }],
+      { duration: 600, easing: 'ease-out' },
+    ).onfinish = () => copy.remove();
+  }
+
+  for (const emoji of EMOJIS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = emoji;
+    button.dataset.emoji = emoji;
+    // Phones only make clicks for one finger at a time, so count fingers instead. A finger that
+    // turns out to be scrolling never gets this far. Clicks without a pointer come from the keyboard.
+    button.addEventListener('pointerup', (e) => { if (e.button === 0) react(button); });
+    button.addEventListener('click', (e) => { if (e.detail === 0) react(button); });
+    $('reactions').append(button);
+  }
+
+  $('voteButton').onclick = async () => {
+    if (!playing) return;
+    sendingVote = true;
+    drawVoteButton();
+    const name = $('name').value.trim();
+    store.set('name', name);
+    try { await post('voteSkip', { id: playing.id, vote: !voted, name }); } catch (err) { say(err.message, true); }
+    sendingVote = false;
+    drawVoteButton();
+  };
+
+  const LONG_VIDEO_S = 10 * 60;
+
+  // 3:07, or 1:02:09 from an hour up
+  function clock(seconds) {
+    const s = Math.floor(seconds);
+    const two = (n) => String(n).padStart(2, '0');
+    const [h, m] = [Math.floor(s / 3600), Math.floor((s % 3600) / 60)];
+    return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+  }
+
+  // Draws { position, duration, live }, or nothing while the length isn't known yet.
+  function drawTime(progress) {
+    const known = Boolean(progress) && (progress.live || progress.duration > 0);
+    const position = known ? Math.min(progress.position, progress.duration || Infinity) : 0;
+    $('time').textContent = !known ? '' : progress.live ? 'Live, never ends' : `${clock(position)} / ${clock(progress.duration)}`;
+    $('time').classList.toggle('long', known && (progress.live || progress.duration > LONG_VIDEO_S));
+    $('played').style.width = known && !progress.live ? `${(position / progress.duration) * 100}%` : '0';
+  }
+
+  let progress = null;
+  let progressAt = 0;
+  function tick() {
+    if (!progress) return drawTime(null);
+    const since = progress.playing ? (Date.now() - progressAt) / 1000 : 0;
+    drawTime({ ...progress, position: progress.position + since });
+  }
+  setInterval(tick, 500);
+
+  function render({ current, queue, version, skip, likes, jumpWaitMs, progress: latest }) {
+    jumpAgainAt = Date.now() + jumpWaitMs;
+    showJump();
+    labelButton();
+    progress = latest;
+    progressAt = Date.now();
+    tick();
+    loadedVersion ??= version;
+    outdated = version !== loadedVersion;
+    updateWhenIdle();
+    renderVote(current, skip);
+    renderLike(likes);
+    $('nowSection').hidden = !current;
+    $('now').replaceChildren(...(current ? [row(current, true)] : []));
+    queued = new Set([current, ...queue].filter(Boolean).map((item) => item.videoId));
+    markQueued();
+    $('queue').replaceChildren(...queue.map((item, i) => row(item, false, i)));
+    $('count').textContent = queue.length ? `(${queue.length})` : '';
+    $('empty').hidden = queue.length > 0;
+    $('empty').textContent = current ? 'Nothing yet. Yours would play next.' : 'Nothing yet. Yours would start right away.';
+  }
+
+  let events;
+  function connect() {
+    events?.close();
+    events = new EventSource(`/api/events?client=${clientId}`);
+    events.addEventListener('state', (e) => { $('offline').hidden = true; render(JSON.parse(e.data)); });
+    events.addEventListener('notice', (e) => say(JSON.parse(e.data).message, true));
+    events.onerror = () => {
+      $('offline').hidden = false;
+      if (events.readyState === EventSource.CLOSED) setTimeout(connect, 3000);
+    };
+  }
+  connect();
+  // Phones drop the connection while locked; refresh as soon as the page is looked at again.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) connect(); });
+</script>
+</body>
+</html>
