@@ -1,4 +1,4 @@
-// Shared YouTube queue. Guests on the wifi use "/", the TV computer shows "/tv", and "/awards" is for the end of the night.
+﻿// Shared YouTube queue. Guests on the wifi use "/", the TV computer shows "/tv", and "/awards" is for the end of the night.
 // The host ends the party and looks back at earlier ones at "/parties", which only opens on this computer.
 import http from 'node:http';
 import os from 'node:os';
@@ -1017,7 +1017,7 @@ async function handle(req, res) {
     }
 
     // For the guests’ page: what has been on tonight, latest first
-    if (req.method === ‘GET’ && url.pathname === `${BASE_PATH}/api/history`) {
+    if (req.method === 'GET' && url.pathname === `${BASE_PATH}/api/history`) {
       const songs = latestParty(history).slice(-200).reverse();
       return reply(res, 200, {
         songs: songs.map(({ videoId, title, addedBy, votedOff, at, likers }) => (
@@ -1027,15 +1027,15 @@ async function handle(req, res) {
     }
 
     // ?party= is for an earlier one. Without it: this party, or the latest one until the next begins.
-    if (req.method === ‘GET’ && url.pathname === `${BASE_PATH}/api/awards`) {
-      const id = url.searchParams.get(‘party’);
+    if (req.method === 'GET' && url.pathname === `${BASE_PATH}/api/awards`) {
+      const id = url.searchParams.get('party');
       const plays = playsSoFar();
       if (id || plays.length) return reply(res, 200, pickAwards(id ? playsOf(PARTIES_FOLDER, id) ?? [] : plays));
       const [latest] = listParties(PARTIES_FOLDER);
       return reply(res, 200, pickAwards(latest ? playsOf(PARTIES_FOLDER, latest.id) : []));
     }
 
-    if (req.method === ‘GET’ && url.pathname === `${BASE_PATH}/api/parties`) {
+    if (req.method === 'GET' && url.pathname === `${BASE_PATH}/api/parties`) {
       const plays = playsSoFar();
       const waiting = queue.length + (current && !current.heard ? 1 : 0);
       return reply(res, 200, {
@@ -1044,7 +1044,7 @@ async function handle(req, res) {
       });
     }
 
-    if (req.method === ‘GET’ && url.pathname.startsWith(`${BASE_PATH}/api/parties/`)) {
+    if (req.method === 'GET' && url.pathname.startsWith(`${BASE_PATH}/api/parties/`)) {
       const party = showParty(PARTIES_FOLDER, url.pathname.slice(`${BASE_PATH}/api/parties/`.length));
       return party ? reply(res, 200, party) : reply(res, 404, { error: "That party isn’t here any more." });
     }
