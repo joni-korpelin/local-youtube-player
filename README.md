@@ -11,6 +11,41 @@ A shared YouTube playlist for a party. Everyone on the same wifi opens a page on
 - The TV shows what's playing, how long it is, what's next, who added it and how to join the wifi
 - Awards for the end of the night at `http://tv.local/awards`
 
+## Raspberry Pi (keios.dy.fi/youtube)
+
+Sovellus on deployattu Raspille Docker-konttina. Se ei pyöri automaattisesti — käynnistetään vain kun tarvitaan.
+
+**Käynnistys:**
+```bash
+ssh raspi
+cd /home/keios/youtube
+docker compose up -d
+```
+
+**Sammutus:**
+```bash
+ssh raspi
+cd /home/keios/youtube
+docker compose down
+```
+
+**Logit:**
+```bash
+docker compose logs -f
+```
+
+**Koodin päivitys:**
+```bash
+git pull && docker compose up -d --build
+```
+
+Osoitteet käynnistyksen jälkeen:
+- `https://keios.dy.fi/youtube/` — vieraille
+- `https://keios.dy.fi/youtube/tv` — TV
+- `https://keios.dy.fi/youtube/awards` — illan palkinnot
+
+---
+
 ## What you need
 
 - **A Mac to run the server.** Other systems work too, but without the `tv.local` address (see [Without a Mac](#without-a-mac)).
