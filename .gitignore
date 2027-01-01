@@ -6,6 +6,7 @@ wifi.json
 # the saved queue, with guests' names
 queue.json
 queue.json.tmp
+parties/
 
 # guests' ideas
 suggestions.txt

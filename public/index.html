@@ -103,7 +103,12 @@
   #gifResults button { padding: 0; overflow: hidden; aspect-ratio: 1; background: var(--panel); border-radius: 10px; }
   #gifResults img { display: block; width: 100%; height: 100%; object-fit: cover; }
   #gifResults button:disabled { opacity: .5; }
-  #gifButton, #gifSearch button, #chatSend, #suggestSend { background: var(--panel); color: var(--text); border: 1px solid var(--line); padding: 0 18px; font-weight: 600; }
+  #wifiBox { margin-top: 14px; }
+  #wifiButton, #historyButton { width: 100%; }
+  #historyBox { margin-top: 14px; }
+  #history { margin-top: 10px; }
+  #history .item { opacity: .85; }
+  #gifButton, #gifSearch button, #chatSend, #suggestSend, #wifiButton, #historyButton { background: var(--panel); color: var(--text); border: 1px solid var(--line); padding: 0 18px; font-weight: 600; }
   #chatNote, #suggestNote { min-height: 1.4em; }
   #offline { background: var(--bad); color: #330a04; border-radius: 12px; padding: 10px 14px; margin-bottom: 16px; }
 </style>
@@ -134,6 +139,14 @@
       <button class="remove" id="closeResults" type="button">Close</button>
     </div>
     <ol id="found"></ol>
+  </section>
+
+  <section id="hostSection" hidden>
+    <h2>Only on this computer</h2>
+    <label class="switch">
+      <input id="late" type="checkbox" role="switch" aria-describedby="lateNote">
+      <span><b>🌙 Late evening mode</b><small id="lateNote">Skipping takes votes from a third of the phones instead of more than half. Turns off by itself after 12 hours.</small></span>
+    </label>
   </section>
 
   <section id="nowSection" hidden>
@@ -170,9 +183,20 @@
     <p class="by" id="chatNote" role="status">Your message rolls across the TV with your name.</p>
   </section>
 
+  <section id="wifiBox" hidden>
+    <button id="wifiButton" type="button">📶 Show the wifi on the TV</button>
+    <p class="by" id="wifiNote" role="status">For someone who wants to join. The password goes away after 20 seconds.</p>
+  </section>
+
   <h2>Up next <span id="count"></span></h2>
   <ol id="queue"></ol>
   <p class="empty" id="empty" hidden></p>
+
+  <section id="historyBox">
+    <button id="historyButton" type="button" aria-expanded="false" aria-controls="history">🕘 Show played songs</button>
+    <p class="by" id="historyNote" role="status" hidden></p>
+    <ol id="history" hidden></ol>
+  </section>
 
   <h2>Got an idea for this app?</h2>
   <form id="suggest">
@@ -233,7 +257,11 @@
     const jump = $('jump').checked;
     store.set('name', name);
     const { title, jumped, place } = await post('add', { link, name, jump });
-    if (!jump) return { title };
+    if (!jump) {
+      const minutes = jumpWait();
+      const where = place > 1 ? `Number ${place} in the queue.` : place ? 'It plays next.' : '';
+      return { title, note: `${where}${minutes && place > 1 ? ` Not jumped: you can do that again in ${minutes} min.` : ''}`.trim() };
+    }
     $('jump').checked = false; // so the next song doesn't use one by accident
     labelButton();
     if (!jumped) return { title, note: 'It plays just as soon without jumping, so you still have your jump.' };
@@ -244,12 +272,23 @@
   // ---------- jumping the queue ----------
 
   let jumpAgainAt = 0;
+  let jumpedWith = null; // { title, at }, while waiting
+
+  const jumpWait = () => Math.max(0, Math.ceil((jumpAgainAt - Date.now()) / 60_000)); // in minutes
+
+  // Says where the last jump went: its song can have waited for a while, and then looks like any other.
+  function usedJump() {
+    if (!jumpedWith) return '';
+    const { title, at } = jumpedWith;
+    const time = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return `Used at ${time} on “${title.length > 40 ? `${title.slice(0, 39).trim()}…` : title}”. `;
+  }
 
   function showJump() {
-    const minutes = Math.ceil((jumpAgainAt - Date.now()) / 60_000);
+    const minutes = jumpWait();
     if (minutes > 0) $('jump').checked = false;
     $('jump').disabled = minutes > 0;
-    $('jumpNote').textContent = minutes > 0 ? `You can do this again in ${minutes} min.` : 'One song an hour. At least two others play between jumps.';
+    $('jumpNote').textContent = minutes > 0 ? `${usedJump()}You can do this again in ${minutes} min.` : 'One song an hour. At least two others play between jumps.';
   }
   setInterval(showJump, 5_000);
   $('jump').addEventListener('change', () => { labelButton(); markQueued(); });
@@ -331,7 +370,7 @@
       pick.textContent = 'Adding…';
       try {
         const { note } = await add(`https://youtu.be/${video.videoId}`);
-        by.textContent = note ?? video.channel;
+        by.textContent = note || video.channel;
         by.classList.remove('bad');
         queued.add(video.videoId);
       } catch (err) {
@@ -417,14 +456,20 @@
   }
   setInterval(drawVoteButton, 1000);
 
-  function renderVote(current, skip) {
+  $('late').addEventListener('change', async () => {
+    try { await post('lateMode', { on: $('late').checked }); } catch (err) { say(err.message, true); $('late').checked = !$('late').checked; }
+  });
+
+  function renderVote(current, skip, late) {
     playing = current;
     voted = Boolean(skip?.voted);
     // Whoever added the song has a Skip button already, so they only see the count.
     $('voteButton').hidden = !skip || current.canRemove;
     voteAgainAt = Date.now() + (skip?.waitMs ?? 0);
     drawVoteButton();
-    $('tally').textContent = skip ? `${skip.votes} of ${skip.needed} votes to skip` : '';
+    $('tally').textContent = skip ? `${late.on ? '🌙 Late evening mode: ' : ''}${skip.votes} of ${skip.needed} votes to skip` : '';
+    $('hostSection').hidden = !late.canChange;
+    $('late').checked = late.on;
   }
   function renderLike(likes) {
     const { count = 0, liked = false } = likes ?? {};
@@ -602,8 +647,88 @@
   }
   setInterval(tick, 500);
 
-  function render({ current, queue, version, skip, likes, jumpWaitMs, progress: latest }) {
+  // ---------- the wifi password, on the TV for a moment ----------
+
+  let wifiShown = false;
+  let wifiNoteTimer = null;
+  const wifiNote = $('wifiNote').textContent;
+
+  function renderWifi(wifi) {
+    $('wifiBox').hidden = !wifi;
+    wifiShown = Boolean(wifi?.leftMs);
+    $('wifiButton').textContent = wifiShown ? '📶 Hide the wifi' : '📶 Show the wifi on the TV';
+  }
+
+  $('wifiButton').addEventListener('click', async () => {
+    let problem = '';
+    try {
+      await post('showWifi', { show: !wifiShown });
+    } catch (err) {
+      problem = err.message;
+    }
+    $('wifiNote').textContent = problem || wifiNote;
+    $('wifiNote').classList.toggle('bad', Boolean(problem));
+    clearTimeout(wifiNoteTimer);
+    if (problem) wifiNoteTimer = setTimeout(() => { $('wifiNote').textContent = wifiNote; $('wifiNote').classList.remove('bad'); }, 5_000);
+  });
+
+  // ---------- played songs, for those who want to see them ----------
+
+  let historyOpen = false;
+  let historyAfter = null; // the song playing at the last update
+
+  function playedRow({ videoId, title, addedBy, votedOff, at, likes }) {
+    const li = document.createElement('li');
+    li.className = 'item';
+    const img = document.createElement('img');
+    img.src = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
+    img.alt = '';
+    img.loading = 'lazy';
+    const text = document.createElement('div');
+    const name = document.createElement('p');
+    name.className = 'title';
+    name.textContent = title;
+    const by = document.createElement('p');
+    by.className = 'by';
+    const time = new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    by.textContent = [`${time}, added by ${addedBy}`, likes && `🍌 ${likes}`, votedOff && '🍅 Voted off'].filter(Boolean).join(' · ');
+    text.append(name, by);
+    li.append(img, text);
+    return li;
+  }
+
+  async function loadHistory() {
+    let note = '';
+    try {
+      const res = await fetch('/api/history');
+      if (!res.ok) throw new Error();
+      const { songs } = await res.json();
+      $('history').replaceChildren(...songs.map(playedRow));
+      if (!songs.length) note = 'Nothing has been played yet.';
+    } catch {
+      note = 'Couldn’t load the played songs. Try again in a moment.';
+    }
+    $('historyNote').textContent = note;
+    $('historyNote').hidden = !note || !historyOpen;
+  }
+
+  function openHistory(open) {
+    historyOpen = open;
+    $('history').hidden = !open;
+    $('historyNote').hidden = true;
+    $('historyButton').setAttribute('aria-expanded', open);
+    $('historyButton').textContent = open ? '🕘 Hide played songs' : '🕘 Show played songs';
+    if (open) loadHistory();
+  }
+
+  $('historyButton').addEventListener('click', () => openHistory(!historyOpen));
+
+  function render({ current, late, queue, version, skip, likes, jumpWaitMs, jumpedWith: usedOn, wifi, progress: latest }) {
+    renderWifi(wifi);
+    if (historyOpen && historyAfter !== (current?.id ?? null)) loadHistory(); // one more has been played
+    historyAfter = current?.id ?? null;
     jumpAgainAt = Date.now() + jumpWaitMs;
+    jumpedWith = usedOn;
     showJump();
     labelButton();
     progress = latest;
@@ -612,7 +737,7 @@
     loadedVersion ??= version;
     outdated = version !== loadedVersion;
     updateWhenIdle();
-    renderVote(current, skip);
+    renderVote(current, skip, late);
     renderLike(likes);
     $('nowSection').hidden = !current;
     $('now').replaceChildren(...(current ? [row(current, true)] : []));

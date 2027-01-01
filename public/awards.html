@@ -97,11 +97,12 @@
     return node;
   }
 
+  const party = new URLSearchParams(location.search).get('party'); // an earlier one, from /parties
   let results = null;
   let step = 0; // 0 is the opening, then two steps for each award (name, winner), then the list
 
   async function load() {
-    const res = await fetch(BASE_PATH + '/api/awards');
+    const res = await fetch(`${BASE_PATH}/api/awards${party ? `?party=${encodeURIComponent(party)}` : ''}`);
     if (!res.ok) throw new Error(`The server answered ${res.status}`);
     results = await res.json();
   }
@@ -143,7 +144,7 @@
       const more = award.winners.length - MOST_WINNERS;
       return el('tr', '', el('td', '', award.name), el('td', '', more > 0 ? `${names} and ${more} more` : names), el('td', '', award.result));
     });
-    return [el('p', 'award', 'Tonight’s winners'), el('table', '', el('tbody', '', ...rows))];
+    return [el('p', 'award', party ? 'The winners' : 'Tonight’s winners'), el('table', '', el('tbody', '', ...rows))];
   }
 
   function show() {
