@@ -1,0 +1,12 @@
+services:
+  youtube-player:
+    build: .
+    restart: "no"
+    ports:
+      - "127.0.0.1:3001:3001"
+    environment:
+      - PORT=3001
+      - BASE_PATH=/youtube
+      - STATE_FILE=/app/data/queue.json
+    volumes:
+      - ./data:/app/data
