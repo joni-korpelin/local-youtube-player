@@ -1,4 +1,4 @@
-// Shared YouTube queue. Guests on the wifi use "/", the TV computer shows "/tv", and "/awards" is for the end of the night.
+﻿// Shared YouTube queue. Guests on the wifi use "/", the TV computer shows "/tv", and "/awards" is for the end of the night.
 // The host ends the party and looks back at earlier ones at "/parties", which only opens on this computer.
 import http from 'node:http';
 import os from 'node:os';
@@ -12,6 +12,7 @@ import { latestParty, pickAwards } from './awards.js';
 import { keepParties, listParties, playsOf, showParty, summary } from './parties.js';
 
 const PORT = Number(process.env.PORT) || 8080;
+const BASE_PATH = (process.env.BASE_PATH || '').replace(/\/+$/, ''); // e.g. '/youtube', empty for root
 const NAME = `${process.env.NAME || 'tv'}.local`; // what guests type, e.g. http://tv.local
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STATE_FILE = process.env.STATE_FILE || path.join(ROOT, 'queue.json');
@@ -458,11 +459,11 @@ const portSuffix = () => (onPort80 ? '' : `:${PORT}`);
 // The QR code uses the numeric address: nobody types it, and older Androids can't look up .local names.
 function joinUrl() {
   const ip = lanAddress();
-  return ip ? `http://${ip}${portSuffix()}` : null;
+  return ip ? `http://${ip}${portSuffix()}${BASE_PATH}/` : null;
 }
 
 function joinName() {
-  return announced.active ? `http://${NAME}${portSuffix()}` : null;
+  return announced.active ? `http://${NAME}${portSuffix()}${BASE_PATH}/` : null;
 }
 
 // Announce NAME on the wifi through macOS's own Bonjour tool. If that isn't possible
@@ -914,12 +915,19 @@ const actions = {
 // ---------- http ----------
 
 const isLoopback = (addr = '') => addr === '::1' || /^(::ffff:)?127\./.test(addr);
+const realIp = (req) => req.headers['x-real-ip'] || req.socket.remoteAddress;
 
 // This computer also when it uses tv.local or its number address, as anyone would type them.
 const isThisComputer = (addr = '') =>
   isLoopback(addr) || Object.values(os.networkInterfaces()).flat().some((a) => a.address === addr.replace(/^::ffff:/, ''));
 
-const pages = { '/': 'index.html', '/tv': 'tv.html', '/tv-app.js': 'tv-app.js', '/awards': 'awards.html', '/parties': 'parties.html' };
+const pages = {
+  [`${BASE_PATH}/`]: 'index.html',
+  [`${BASE_PATH}/tv`]: 'tv.html',
+  [`${BASE_PATH}/tv-app.js`]: 'tv-app.js',
+  [`${BASE_PATH}/awards`]: 'awards.html',
+  [`${BASE_PATH}/parties`]: 'parties.html',
+};
 
 function reply(res, status, body, type = 'application/json') {
   res.writeHead(status, {
@@ -972,29 +980,33 @@ function findNamePage(ip) {
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://local');
-  const host = isLoopback(req.socket.remoteAddress);
-  const here = isThisComputer(req.socket.remoteAddress);
+  const host = isLoopback(realIp(req));
+  const here = isThisComputer(realIp(req));
   try {
     // For everyone else these addresses don't exist.
-    const onlyHere = /^\/(api\/)?parties(\/|$)/.test(url.pathname) || url.searchParams.has('party');
+    const onlyHere = new RegExp(`^${BASE_PATH}/(api/)?parties(/|$)`).test(url.pathname) || url.searchParams.has('party');
     if (onlyHere && !here) return reply(res, 404, 'Not found', 'text/plain');
 
     if (req.method === 'GET' && pages[url.pathname]) {
       // YouTube refuses most music videos on pages opened by a numeric address, so play from a name.
       const numeric = /^(\d+(?:\.\d+){3})(?::|$)/.exec(req.headers.host ?? '');
-      if (url.pathname === '/tv' && numeric) {
+      if (url.pathname === `${BASE_PATH}/tv` && numeric) {
         if (host) {
-          res.writeHead(302, { Location: `http://localhost:${PORT}/tv`, 'Cache-Control': 'no-store' });
+          res.writeHead(302, { Location: `http://localhost:${PORT}${BASE_PATH}/tv`, 'Cache-Control': 'no-store' });
           return res.end();
         }
         return reply(res, 200, findNamePage(numeric[1]), 'text/html');
       }
       const file = pages[url.pathname];
       const type = file.endsWith('.js') ? 'text/javascript' : 'text/html';
-      return reply(res, 200, fs.readFileSync(path.join(ROOT, 'public', file)), type);
+      let content = fs.readFileSync(path.join(ROOT, 'public', file), 'utf8');
+      if (type === 'text/html') {
+        content = content.replace('<head>', `<head>\n<script>const BASE_PATH=${JSON.stringify(BASE_PATH)};</script>`);
+      }
+      return reply(res, 200, content, type);
     }
 
-    if (req.method === 'GET' && (url.pathname === '/qr.svg' || url.pathname === '/wifi.svg')) {
+    if (req.method === 'GET' && (url.pathname === `${BASE_PATH}/qr.svg` || url.pathname === `${BASE_PATH}/wifi.svg`)) {
       const network = wifi();
       const target = url.pathname === '/qr.svg' ? joinUrl() : network && wifiQrText(network);
       if (!target) return reply(res, 404, 'Not available', 'text/plain');
@@ -1004,8 +1016,8 @@ async function handle(req, res) {
       return reply(res, 200, qr.createSvgTag({ cellSize: 8, margin: 32, scalable: true }), 'image/svg+xml');
     }
 
-    // For the guests' page: what has been on tonight, latest first
-    if (req.method === 'GET' && url.pathname === '/api/history') {
+    // For the guests’ page: what has been on tonight, latest first
+    if (req.method === 'GET' && url.pathname === `${BASE_PATH}/api/history`) {
       const songs = latestParty(history).slice(-200).reverse();
       return reply(res, 200, {
         songs: songs.map(({ videoId, title, addedBy, votedOff, at, likers }) => (
@@ -1015,7 +1027,7 @@ async function handle(req, res) {
     }
 
     // ?party= is for an earlier one. Without it: this party, or the latest one until the next begins.
-    if (req.method === 'GET' && url.pathname === '/api/awards') {
+    if (req.method === 'GET' && url.pathname === `${BASE_PATH}/api/awards`) {
       const id = url.searchParams.get('party');
       const plays = playsSoFar();
       if (id || plays.length) return reply(res, 200, pickAwards(id ? playsOf(PARTIES_FOLDER, id) ?? [] : plays));
@@ -1023,7 +1035,7 @@ async function handle(req, res) {
       return reply(res, 200, pickAwards(latest ? playsOf(PARTIES_FOLDER, latest.id) : []));
     }
 
-    if (req.method === 'GET' && url.pathname === '/api/parties') {
+    if (req.method === 'GET' && url.pathname === `${BASE_PATH}/api/parties`) {
       const plays = playsSoFar();
       const waiting = queue.length + (current && !current.heard ? 1 : 0);
       return reply(res, 200, {
@@ -1032,12 +1044,12 @@ async function handle(req, res) {
       });
     }
 
-    if (req.method === 'GET' && url.pathname.startsWith('/api/parties/')) {
-      const party = showParty(PARTIES_FOLDER, url.pathname.slice('/api/parties/'.length));
-      return party ? reply(res, 200, party) : reply(res, 404, { error: 'That party isn’t here any more.' });
+    if (req.method === 'GET' && url.pathname.startsWith(`${BASE_PATH}/api/parties/`)) {
+      const party = showParty(PARTIES_FOLDER, url.pathname.slice(`${BASE_PATH}/api/parties/`.length));
+      return party ? reply(res, 200, party) : reply(res, 404, { error: "That party isn’t here any more." });
     }
 
-    if (req.method === 'GET' && url.pathname === '/api/events') {
+    if (req.method === 'GET' && url.pathname === `${BASE_PATH}/api/events`) {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-store',
@@ -1060,7 +1072,8 @@ async function handle(req, res) {
       return countVotes();
     }
 
-    const action = url.pathname.startsWith('/api/') && url.pathname.slice(5);
+    const apiPrefix = `${BASE_PATH}/api/`;
+    const action = url.pathname.startsWith(apiPrefix) && url.pathname.slice(apiPrefix.length);
     if (req.method === 'POST' && action && Object.hasOwn(actions, action)) {
       // Requiring JSON stops other websites from posting here through a guest's browser.
       if (!req.headers['content-type']?.startsWith('application/json')) {
@@ -1099,7 +1112,7 @@ function ready() {
   console.log(`
   Guests:  ${joinUrl() ?? 'no wifi address found, connect this computer to the network'}
   TV:      the same address with /tv, on the computer connected to the TV
-           (http://localhost:${PORT}/tv if that is this one)
+           (http://localhost:${PORT}${BASE_PATH}/tv if that is this one)
 `);
   announce(lanAddress());
   stayAwake();

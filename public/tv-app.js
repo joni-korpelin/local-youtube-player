@@ -268,7 +268,7 @@ export function mount(root, core) {
   // ---------- talking to the server ----------
 
   async function call(action, body) {
-    const res = await fetch(`/api/${action}`, {
+    const res = await fetch(`${BASE_PATH}/api/${action}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...body, tvId: core.tvId }),
@@ -297,7 +297,7 @@ export function mount(root, core) {
     wifiTimer = setTimeout(hideWifi, leftMs); // also when the server has gone quiet
     $('wifiPassword').textContent = password;
     $('wifiPasswordRow').hidden = !password;
-    $('wifiCard').querySelector('img').src = `/wifi.svg?at=${Date.now()}`;
+    $('wifiCard').querySelector('img').src = `${BASE_PATH}/wifi.svg?at=${Date.now()}`;
     $('wifiCard').hidden = false;
     $('wifiLeft').animate([{ transform: 'none' }, { transform: 'scaleX(0)' }], { duration: leftMs, fill: 'forwards' });
   }
@@ -346,7 +346,7 @@ export function mount(root, core) {
     playerBox.classList.toggle('off', !current);
 
     setText('.url', joinName ?? joinUrl?.replace('http://', '') ?? 'Not connected to wifi');
-    if (joinUrl) setImage('.qr', `/qr.svg?for=${encodeURIComponent(joinUrl)}`);
+    if (joinUrl) setImage('.qr', `${BASE_PATH}/qr.svg?for=${encodeURIComponent(joinUrl)}`);
 
     for (const el of all('.wifi')) el.hidden = !wifi;
     $('idleTitle').textContent = wifi ? '2. Put a video on' : 'Put a video on';

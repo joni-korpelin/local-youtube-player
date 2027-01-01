@@ -13,6 +13,41 @@ A shared YouTube playlist for a party. Everyone on the same wifi opens a page on
 - Awards for the end of the night at `http://tv.local/awards`
 - A hidden page, only on the computer that runs the server, where you end the party and look back at earlier ones
 
+## Docker
+
+A `compose.yml` is included for running behind a reverse proxy (e.g. nginx on a home server). The app is not set to restart automatically — start it when you need it, stop it when you're done.
+
+```bash
+docker compose up -d    # start
+docker compose down     # stop
+docker compose logs -f  # logs
+```
+
+To update after a code change:
+
+```bash
+git pull && docker compose up -d --build
+```
+
+The queue is stored in `./data/queue.json` so it survives container rebuilds.
+
+### Reverse proxy (nginx)
+
+Add to your nginx `server` block:
+
+```nginx
+location /youtube {
+    proxy_pass http://localhost:3001;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_buffering off;
+}
+```
+
+The `X-Real-IP` header is required — without it the server cannot tell guests from the host computer, since all traffic arrives from `127.0.0.1` through the proxy.
+
+The `BASE_PATH` and `PORT` environment variables are set in `compose.yml`. Change them there if needed.
+
 ## What you need
 
 - **A Mac to run the server.** Other systems work too, but without the `tv.local` address (see [Without a Mac](#without-a-mac)).
@@ -146,6 +181,7 @@ Set these when starting, for example `NAME=party PORT=8090 npm start`:
 | --- | --- | --- |
 | `NAME` | `tv` | The address: `NAME=party` gives `http://party.local` |
 | `PORT` | `8080` | The port that always works. The server also tries port 80, so the address needs no number. |
+| `BASE_PATH` | _(empty)_ | Subpath when running behind a reverse proxy, e.g. `BASE_PATH=/youtube` |
 | `STATE_FILE` | `queue.json` | Where the queue is saved. `suggestions.txt` and `parties` go in the same folder. |
 
 These are in the code:

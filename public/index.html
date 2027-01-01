@@ -231,7 +231,7 @@
   async function post(action, body) {
     let res;
     try {
-      res = await fetch(`/api/${action}`, {
+      res = await fetch(`${BASE_PATH}/api/${action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...body, clientId }),
@@ -752,7 +752,7 @@
   let events;
   function connect() {
     events?.close();
-    events = new EventSource(`/api/events?client=${clientId}`);
+    events = new EventSource(`${BASE_PATH}/api/events?client=${clientId}`);
     events.addEventListener('state', (e) => { $('offline').hidden = true; render(JSON.parse(e.data)); });
     events.addEventListener('notice', (e) => say(JSON.parse(e.data).message, true));
     events.onerror = () => {

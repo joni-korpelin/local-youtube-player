@@ -36,7 +36,7 @@
       appVersion = version; // also when it fails: wait for the next change instead of retrying a broken file
       const root = document.createElement('div');
       try {
-        const { mount } = await import(`/tv-app.js?v=${version}`);
+        const { mount } = await import(`${BASE_PATH}/tv-app.js?v=${version}`);
         document.body.append(root);
         const next = mount(root, core);
         next.update(latest);
@@ -50,7 +50,7 @@
     swapping = false;
   }
 
-  const events = new EventSource(`/api/events?tv=${core.tvId}`);
+  const events = new EventSource(`${BASE_PATH}/api/events?tv=${core.tvId}`);
   events.addEventListener('state', (e) => {
     latest = JSON.parse(e.data);
     if (latest.version !== appVersion) swapApp();
