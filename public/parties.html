@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TV queue: parties</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #1b1024; --panel: #2a1a37; --line: #452e57;
+    --text: #f6effa; --dim: #b9a6c7; --accent: #c8f542; --on-accent: #1b2400; --bad: #ff9d8f; --on-bad: #330a04;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  body { background: var(--bg); color: var(--text); font: 17px/1.45 ui-rounded, system-ui, sans-serif; max-width: 60rem; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 2rem; line-height: 1.15; letter-spacing: -.02em; text-wrap: balance; }
+  h2 { font-size: 1.15rem; margin: 40px 0 12px; }
+  a { color: var(--accent); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  button, .button {
+    font: inherit; font-weight: 600; cursor: pointer; display: inline-grid; place-content: center; min-height: 44px; padding: 0 18px;
+    border-radius: 12px; border: 1px solid var(--line); background: none; color: var(--text); text-decoration: none;
+  }
+  button:disabled { opacity: .6; cursor: default; }
+  button.end { background: var(--bad); border-color: var(--bad); color: var(--on-bad); }
+  .dim { color: var(--dim); }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+  .now { background: var(--panel); border-radius: 16px; padding: 20px; margin-top: 20px; }
+  .now h2 { margin: 0 0 4px; }
+  .now .row { margin-top: 16px; }
+  .ask { margin-top: 12px; }
+  .error { color: var(--bad); margin-top: 12px; }
+
+  .parties { list-style: none; padding: 0; border-top: 1px solid var(--line); }
+  .parties a { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 24px; padding: 16px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+  .parties a:hover b { color: var(--accent); }
+
+  .totals { display: flex; flex-wrap: wrap; gap: 16px 40px; margin-top: 24px; }
+  .totals div { color: var(--dim); }
+  .totals b { display: block; font-size: 2rem; line-height: 1.15; color: var(--text); font-variant-numeric: tabular-nums; }
+
+  .wide { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th { color: var(--dim); font-weight: 400; font-size: .9rem; white-space: nowrap; }
+  th, td { text-align: left; padding: 10px 24px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th:last-child, td:last-child { padding-right: 0; }
+  td { overflow-wrap: anywhere; }
+  .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .awards td:first-child { color: var(--accent); font-weight: 700; white-space: nowrap; }
+  .awards td:last-child { color: var(--dim); white-space: nowrap; }
+
+  .songs { list-style: none; padding: 0; }
+  .songs li { display: grid; grid-template-columns: 52px 112px 1fr auto; gap: 4px 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .songs img { width: 112px; aspect-ratio: 16/9; object-fit: cover; border-radius: 7px; display: block; background: #000; }
+  .songs .title { min-width: 0; overflow-wrap: anywhere; }
+  .songs .title a { color: inherit; font-weight: 600; text-decoration: none; }
+  .songs .title a:hover { text-decoration: underline; }
+  .songs .title p { color: var(--dim); font-size: .9rem; }
+  .songs time { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .stats { display: flex; gap: 14px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .off { color: var(--bad); font-weight: 600; }
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 8px 16px; margin: 40px 0 8px; }
+  .head h2 { margin: 0; }
+  select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 44px; padding: 0 12px; }
+  @media (max-width: 640px) {
+    .songs li { grid-template-columns: 80px 1fr; }
+    .songs img { width: 80px; }
+    .songs time { display: none; }
+    .songs .stats { grid-column: 2; }
+    .awards tr { display: grid; border-bottom: 1px solid var(--line); padding: 10px 0; }
+    .awards td { border: 0; padding: 0; white-space: normal !important; }
+  }
+</style>
+</head>
+<body>
+<main id="main"></main>
+
+<script>
+  const main = document.getElementById('main');
+
+  // Titles and names come from guests and YouTube, so they only ever go in as text.
+  function el(tag, props = {}, ...content) {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...content.flat().filter((c) => c !== null && c !== undefined && c !== false));
+    return node;
+  }
+
+  const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
+  const day = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '');
+  const time = (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const length = (minutes) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`);
+
+  async function ask(address, options) {
+    let res;
+    try {
+      res = await fetch(address, options);
+    } catch {
+      throw new Error('The app isn’t answering. Is it running?');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Something went wrong. Try again.');
+    return data;
+  }
+
+  // ---------- all parties, and ending the one that is on ----------
+
+  let confirming = false;
+
+  function nowPanel(now) {
+    if (!now) return el('section', { className: 'now' }, el('h2', {}, 'No party right now'), el('p', { className: 'dim' }, 'The next one begins when someone adds a song.'));
+    const songs = now.totals?.songs ?? 0;
+    const facts = [now.startedAt && `Since ${time(now.startedAt)} on ${day(now.startedAt)}`, `${count(songs, 'song')} played`, `${now.waiting} waiting`].filter(Boolean);
+    const error = el('p', { className: 'error', hidden: true });
+    error.setAttribute('role', 'alert');
+
+    const end = el('button', { type: 'button', className: 'end' }, 'End the party');
+    end.onclick = async () => {
+      end.disabled = true;
+      try {
+        await ask('/api/endParty', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        confirming = false;
+        await showAll();
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+        end.disabled = false;
+      }
+    };
+    const question = el('div', { className: 'ask', hidden: !confirming },
+      el('p', {}, [
+        'The music stops on the TV.',
+        now.waiting ? `${count(now.waiting, 'waiting song')} won’t be played.` : '',
+        songs ? 'What was played is saved under past parties.' : 'Nothing has been played, so nothing is saved.',
+      ].filter(Boolean).join(' ')),
+      el('div', { className: 'row' }, end, el('button', { type: 'button', onclick: () => confirmEnd(false) }, 'Keep going')));
+    const first = el('div', { className: 'row', hidden: confirming },
+      el('button', { type: 'button', onclick: () => confirmEnd(true) }, 'End the party…'),
+      songs ? el('a', { className: 'button', href: '/awards' }, 'Awards so far') : null);
+    function confirmEnd(on) {
+      confirming = on;
+      question.hidden = !on;
+      first.hidden = on;
+      (on ? question : first).querySelector('button').focus();
+    }
+
+    return el('section', { className: 'now' },
+      el('h2', {}, songs ? 'The party that’s on' : 'About to begin'),
+      el('p', { className: 'dim' }, facts.join(' · ')), first, question, error);
+  }
+
+  async function showAll() {
+    const { now, parties } = await ask('/api/parties');
+    if (location.hash) return; // opened one meanwhile
+    document.title = 'TV queue: parties';
+    main.replaceChildren(
+      el('h1', {}, 'Parties'),
+      nowPanel(now),
+      el('h2', {}, 'Past parties'),
+      parties.length
+        ? el('ul', { className: 'parties' }, parties.map(({ id, startedAt, endedAt, totals }) => el('li', {},
+          el('a', { href: `#${id}` },
+            el('b', {}, day(startedAt)),
+            el('span', { className: 'dim' }, `${time(startedAt)}–${time(endedAt)} · ${count(totals.songs, 'song')} · ${count(totals.likes, 'like')}`)))))
+        : el('p', { className: 'dim' }, 'None yet. A party shows up here once you end it.'),
+    );
+  }
+
+  // ---------- one party ----------
+
+  const ORDERS = {
+    'Order played': null,
+    'Most likes': (song) => song.likes,
+    'Most votes to skip': (song) => song.votes,
+    'Most emojis': (song) => song.emojis,
+  };
+
+  const watch = (song) => el('a', { href: `https://www.youtube.com/watch?v=${song.videoId}`, target: '_blank', rel: 'noopener noreferrer' }, song.title);
+  const picture = (song) => el('img', { src: `https://i.ytimg.com/vi/${song.videoId}/mqdefault.jpg`, alt: '', loading: 'lazy' });
+  function stat(emoji, n, one, many) {
+    const node = el('span', { title: count(n, one, many) }, `${emoji} ${n.toLocaleString('en-GB')}`);
+    node.setAttribute('aria-label', count(n, one, many));
+    node.setAttribute('role', 'img');
+    return node;
+  }
+
+  const songRow = (song) => el('li', {},
+    el('time', {}, time(song.at)),
+    picture(song),
+    el('div', { className: 'title' }, watch(song), el('p', {}, `Added by ${song.addedBy}`, song.votedOff ? ' · ' : null, song.votedOff ? el('span', { className: 'off' }, 'Voted off') : null)),
+    el('div', { className: 'stats' },
+      song.likes ? stat('🍌', song.likes, 'like') : null,
+      song.votes ? stat('🍅', song.votes, 'vote to skip', 'votes to skip') : null,
+      song.emojis ? stat('🎉', song.emojis, 'emoji') : null));
+
+  function table(className, heads, rows) {
+    return el('div', { className: 'wide' }, el('table', { className },
+      heads && el('thead', {}, el('tr', {}, heads.map((head, i) => el('th', { scope: 'col', className: i ? 'number' : '' }, head)))),
+      el('tbody', {}, rows)));
+  }
+
+  async function showOne(id) {
+    const party = await ask(`/api/parties/${encodeURIComponent(id)}`);
+    if (location.hash.slice(1) !== id) return;
+    const { startedAt, endedAt, totals, awards, guests, songs, unplayed } = party;
+    document.title = `TV queue: ${day(startedAt)}`;
+    const total = (value, label) => el('div', {}, el('b', {}, value.toLocaleString('en-GB')), label);
+
+    const list = el('ol', { className: 'songs' });
+    const order = el('select', {}, Object.keys(ORDERS).map((name) => el('option', {}, name)));
+    order.setAttribute('aria-label', 'Sort the songs');
+    order.onchange = () => {
+      const score = ORDERS[order.value];
+      list.replaceChildren(...(score ? songs.toSorted((a, b) => score(b) - score(a)) : songs).map(songRow));
+    };
+    order.onchange();
+
+    main.replaceChildren(...[
+      el('p', {}, el('a', { href: '#' }, '← All parties')),
+      el('h1', { style: 'margin-top: 16px' }, day(startedAt)),
+      el('p', { className: 'dim' }, `${time(startedAt)}–${time(endedAt)}`),
+      el('div', { className: 'totals' },
+        total(totals.songs, 'songs'), total(length(totals.minutes), 'on the TV'), total(guests.length, 'guests took part'), total(totals.likes, 'likes'),
+        total(totals.votes, 'votes to skip'), total(totals.votedOff, 'voted off'), total(totals.emojis, 'emojis')),
+
+      awards.length && el('div', { className: 'head' }, el('h2', {}, 'Awards'),
+        el('a', { className: 'button', href: `/awards?party=${id}` }, 'Show the ceremony')),
+      awards.length && table('awards', null, awards.map((award) => el('tr', {},
+        el('td', {}, award.name), el('td', {}, award.winners.map((w) => w.title ?? w.name).join(' · ')), el('td', {}, award.result)))),
+
+      el('h2', {}, 'Guests'),
+      table('', ['Name', 'Songs', 'Voted off', 'Likes from others', 'Likes given', 'Votes to skip'], guests.map((guest) => el('tr', {},
+        el('td', {}, guest.name),
+        [guest.songs, guest.votedOff, guest.likes, guest.gaveLikes, guest.votes].map((n) => el('td', { className: n ? 'number' : 'number dim' }, String(n)))))),
+
+      el('div', { className: 'head' }, el('h2', {}, 'Songs'), order),
+      list,
+
+      unplayed.length && el('h2', {}, 'Never got their turn'),
+      unplayed.length && el('ol', { className: 'songs' }, unplayed.map((song) => el('li', {},
+        el('time', {}, '–'), picture(song), el('div', { className: 'title' }, watch(song), el('p', {}, `Added by ${song.addedBy}`))))),
+    ].filter(Boolean));
+  }
+
+  // ---------- which of the two, from the address ----------
+
+  async function show() {
+    const id = decodeURIComponent(location.hash.slice(1));
+    try {
+      await (id ? showOne(id) : showAll());
+    } catch (err) {
+      main.replaceChildren(
+        id ? el('p', {}, el('a', { href: '#' }, '← All parties')) : '',
+        el('h1', { style: 'margin-top: 16px' }, 'Can’t show this'), el('p', { className: 'dim' }, err.message));
+    }
+  }
+
+  addEventListener('hashchange', () => { confirming = false; scrollTo(0, 0); show(); });
+  // The party goes on while this is open. Not in the middle of ending it: the buttons would be replaced.
+  setInterval(() => { if (!location.hash && !confirming && !document.hidden && !main.contains(document.activeElement)) show(); }, 10_000);
+  show();
+</script>
+</body>
+</html>

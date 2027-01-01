@@ -29,17 +29,29 @@ const css = `
   #idle h1 { font-size: min(5.2vh, 3.7vw); line-height: 1.1; letter-spacing: -.02em; margin-top: 3vh; white-space: nowrap; }
   #idle p { font-size: min(3.4vh, 2.4vw); color: var(--dim); margin-top: 1vh; white-space: nowrap; }
   #idle p b { color: var(--accent); }
+  #idle .ask { width: 100%; aspect-ratio: 1; border-radius: 2.5vh; border: .4vh dashed var(--line); display: grid; place-content: center; justify-items: center; gap: 3vh; font-size: 14vh; line-height: 1; }
+  #idle .ask button { font-size: 2.6vh; }
 
-  #bar { position: fixed; inset: auto 0 0 0; height: 13vh; display: flex; align-items: center; gap: 2.5vw; padding: 0 2vw; }
+  #wifiCard { position: fixed; left: 2vw; bottom: 15.5vh; z-index: 1; display: flex; align-items: center; gap: 3vh; padding: 2.4vh; padding-right: 4vh; background: var(--bg); border: .3vh solid var(--accent); border-radius: 2.4vh; overflow: hidden; animation: pop .4s cubic-bezier(.2, 1.4, .5, 1) backwards; }
+  /* With nothing playing, everything else goes dark: two QR codes next to each other confuse cameras. */
+  #wifiCard.middle { left: 50%; bottom: 50%; translate: -50% 50%; box-shadow: 0 0 0 100vmax var(--bg); }
+  #wifiCard img { height: 30vh; aspect-ratio: 1; border-radius: 1.4vh; background: #fff; }
+  #wifiCard h1 { font-size: 4.4vh; letter-spacing: -.02em; }
+  #wifiCard p { font-size: 2.4vh; color: var(--dim); margin-top: 1.6vh; }
+  #wifiCard p b { display: block; font-size: 4.4vh; line-height: 1.2; color: var(--accent); }
+  #wifiLeft { position: absolute; inset: auto 0 0 0; height: .9vh; background: var(--accent); transform-origin: 0 0; }
+
+  #bar { position: fixed; inset: auto 0 0 0; height: 13vh; display: flex; align-items: center; gap: 1.9vw; padding: 0 1.6vw; }
   #bar .join { display: flex; align-items: center; gap: 1.5vh; }
   #bar .join img { height: 10.5vh; aspect-ratio: 1; border-radius: 1vh; background: #fff; }
   #bar .url { color: var(--accent); font-weight: 700; font-size: 2.4vh; white-space: nowrap; }
   #bar small { font-size: 1.8vh; color: var(--dim); display: block; }
   #bar .wifi { white-space: nowrap; }
   #bar .wifi b { font-size: 2.4vh; display: block; }
-  #bar .wifi small b { display: inline; color: var(--text); }
   #bar .song { flex: 1; min-width: 0; }
   #bar .song b { font-size: 2.6vh; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #bar .count { white-space: nowrap; }
+  #bar .count b { font-size: 2.9vh; line-height: 1.25; display: block; color: var(--accent); }
   #bar .votes, #bar .likes { font-weight: 700; margin-left: .8em; }
   #bar .votes { color: #ff9d8f; }
   #bar .likes { color: #ffdc3a; }
@@ -113,10 +125,10 @@ const css = `
 const html = `
 <div id="idle">
   <section class="wifi" hidden>
-    <img class="wifiQr" alt="QR code that joins the wifi">
+    <div class="ask">📶<button class="wifiToggle">Show wifi</button></div>
     <h1>1. Join the wifi</h1>
     <p>Name <b class="wifiName"></b></p>
-    <p class="wifiPasswordRow">Password <b class="wifiPassword"></b></p>
+    <p>Ask anyone for the password</p>
   </section>
   <section>
     <img class="qr" src="/qr.svg" alt="QR code that opens the queue page">
@@ -133,15 +145,27 @@ const html = `
   <div class="wifi" hidden>
     <small>Wifi</small>
     <b class="wifiName"></b>
-    <small class="wifiPasswordRow">Password <b class="wifiPassword"></b></small>
+    <small>Password: ask anyone</small>
   </div>
   <div id="track"><div id="played"></div></div>
   <div class="song"><small>Playing now<span id="likes" class="likes"></span><span id="votes" class="votes"></span></small><b id="nowTitle"></b><small><span id="time"></span><span id="nowBy"></span></small></div>
-  <div class="song"><small id="nextLabel">Up next</small><b id="nextTitle"></b><small id="nextBy"></small></div>
+  <div class="song"><small>Up next</small><b id="nextTitle"></b><small id="nextBy"></small></div>
+  <div class="count"><small>In the queue</small><b id="queueCount"></b></div>
   <div class="controls">
+    <button class="wifiToggle">Show wifi</button>
     <button id="skip">Skip</button>
     <button id="full">Full screen</button>
   </div>
+</div>
+
+<div id="wifiCard" hidden>
+  <img alt="QR code that joins the wifi">
+  <div>
+    <h1>Join the wifi</h1>
+    <p>Name <b class="wifiName"></b></p>
+    <p id="wifiPasswordRow">Password <b id="wifiPassword"></b></p>
+  </div>
+  <div id="wifiLeft"></div>
 </div>
 
 <!-- Browsers only allow sound after a click, so the evening starts with one. -->
@@ -264,6 +288,36 @@ export function mount(root, core) {
     notice('The server isn’t answering. Is it still running?');
   }
 
+  // ---------- the wifi password, for a moment ----------
+
+  let wifiTimer = null; // set while it shows
+
+  function showWifi({ leftMs, password }) {
+    if (wifiTimer) return;
+    wifiTimer = setTimeout(hideWifi, leftMs); // also when the server has gone quiet
+    $('wifiPassword').textContent = password;
+    $('wifiPasswordRow').hidden = !password;
+    $('wifiCard').querySelector('img').src = `/wifi.svg?at=${Date.now()}`;
+    $('wifiCard').hidden = false;
+    $('wifiLeft').animate([{ transform: 'none' }, { transform: 'scaleX(0)' }], { duration: leftMs, fill: 'forwards' });
+  }
+
+  function hideWifi() {
+    if (!wifiTimer) return;
+    clearTimeout(wifiTimer);
+    wifiTimer = null;
+    $('wifiCard').hidden = true;
+    $('wifiPassword').textContent = '';
+    $('wifiCard').querySelector('img').removeAttribute('src');
+  }
+
+  for (const button of all('.wifiToggle')) {
+    button.onclick = async () => {
+      const { error } = await call('showWifi', { show: !state.wifi?.leftMs }).catch(() => ({ error: 'The server isn’t answering.' }));
+      if (error) notice(error);
+    };
+  }
+
   // ---------- what is on screen ----------
 
   let noticeTimer;
@@ -296,12 +350,14 @@ export function mount(root, core) {
 
     for (const el of all('.wifi')) el.hidden = !wifi;
     $('idleTitle').textContent = wifi ? '2. Put a video on' : 'Put a video on';
-    if (wifi) {
-      setText('.wifiName', wifi.name);
-      setText('.wifiPassword', wifi.password);
-      for (const el of all('.wifiPasswordRow')) el.hidden = !wifi.password;
-      setImage('.wifiQr', `/wifi.svg?for=${encodeURIComponent(`${wifi.name} ${wifi.password}`)}`);
+    if (wifi) setText('.wifiName', wifi.name);
+    for (const button of all('.wifiToggle')) {
+      button.hidden = !wifi;
+      button.textContent = wifi?.leftMs ? 'Hide wifi' : 'Show wifi';
     }
+    $('wifiCard').classList.toggle('middle', !current);
+    if (wifi?.leftMs) showWifi(wifi);
+    else hideWifi();
 
     if (current) {
       const { skip } = state;
@@ -311,9 +367,9 @@ export function mount(root, core) {
       $('nowBy').textContent = addedBy(current);
       $('nowBy').className = current.jumped ? 'jump' : '';
       const next = queue[0];
-      $('nextLabel').textContent = queue.length > 1 ? `Up next, ${queue.length} in the queue` : 'Up next';
+      $('queueCount').textContent = `${queue.length} ${queue.length === 1 ? 'song' : 'songs'}`;
       $('nextTitle').textContent = next ? next.title : 'Nothing yet';
-      $('nextBy').textContent = next ? addedBy(next) : 'Scan the code to add one';
+      $('nextBy').textContent = !next ? 'Scan the code to add one' : addedBy(next);
       $('nextBy').className = next?.jumped ? 'jump' : '';
     }
   }
@@ -861,7 +917,7 @@ export function mount(root, core) {
       state = next;
       if (core.started && before.isTv && !state.isTv) stopBeingTv();
       if (leaving) return; // shown once the stage is clear
-      if (wasSkipped(before, state)) {
+      if (wasSkipped(before, state) && !state.partyOver) {
         const votedOff = before.skip?.votes >= before.skip?.needed;
         dragOff(votedOff, (votedOff && before.skip.voters) || []);
       }
@@ -876,6 +932,7 @@ export function mount(root, core) {
       clearInterval(ticking);
       cancelAnimationFrame(drawing);
       clearTimeout(chatTimer);
+      clearTimeout(wifiTimer);
       stopMoving();
       root.remove();
     },

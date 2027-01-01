@@ -1,4 +1,5 @@
 // Shared YouTube queue. Guests on the wifi use "/", the TV computer shows "/tv", and "/awards" is for the end of the night.
+// The host ends the party and looks back at earlier ones at "/parties", which only opens on this computer.
 import http from 'node:http';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -7,22 +8,26 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import qrcode from 'qrcode-generator';
-import { pickAwards } from './awards.js';
+import { latestParty, pickAwards } from './awards.js';
+import { keepParties, listParties, playsOf, showParty, summary } from './parties.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const NAME = `${process.env.NAME || 'tv'}.local`; // what guests type, e.g. http://tv.local
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STATE_FILE = process.env.STATE_FILE || path.join(ROOT, 'queue.json');
 const SUGGESTIONS_FILE = path.join(path.dirname(STATE_FILE), 'suggestions.txt');
+const PARTIES_FOLDER = path.join(path.dirname(STATE_FILE), 'parties');
 const MAX_QUEUE = 200;
 
 // ---------- queue state (survives a restart) ----------
 
-let current = null; // { id, videoId, title, channel, addedBy, clientId, jumpedAt? }
+let current = null; // { id, videoId, title, channel, addedBy, clientId, addedAt, jumpedAt?, heard? }
 let queue = [];
 let history = []; // the songs that have been on the TV, for /awards; see songRecord()
+let lateUntil = 0; // late evening mode is on until then; see votesNeeded()
 let tvId = null; // the one screen allowed to play; saved so a restart doesn't interrupt it
 const lastSeen = new Map(); // guest's clientId -> when they disconnected
+const addresses = new Map(); // guest's clientId -> network address of their phone
 const lastJump = new Map(); // clientId -> when they last jumped the queue
 // What guests think of the current song.
 // voters and likers: clientId -> name, tookBack: clientId -> when, emojis: emoji -> how many
@@ -34,8 +39,12 @@ try {
   current = saved.current ?? null;
   queue = saved.queue ?? [];
   history = saved.history ?? [];
+  lateUntil = saved.lateUntil ?? 0;
   tvId = saved.tvId ?? null;
-  for (const [id, time] of saved.guests ?? []) lastSeen.set(id, time);
+  for (const [id, time, address] of saved.guests ?? []) {
+    lastSeen.set(id, time);
+    if (address) addresses.set(id, address);
+  }
   for (const [id, time] of saved.jumps ?? []) lastJump.set(id, time);
   if (saved.ballot) {
     ballot = {
@@ -54,8 +63,9 @@ function save() {
   const saved = {
     current,
     queue,
+    lateUntil,
     tvId,
-    guests: [...guests()].map((id) => [id, isConnected(id) ? Date.now() : lastSeen.get(id) ?? Date.now()]),
+    guests: [...guests()].map((id) => [id, isConnected(id) ? Date.now() : lastSeen.get(id) ?? Date.now(), addresses.get(id)]),
     ballot: {
       songId: ballot.songId,
       voters: [...ballot.voters],
@@ -73,13 +83,13 @@ function save() {
 
 // What the awards need to know about the current song. A live stream has no meaningful play time.
 function songRecord(votedOff, at) {
-  const { videoId, title, addedBy, clientId } = current;
+  const { videoId, title, addedBy, clientId, addedAt } = current;
   const progress = progressNow();
   const playedS = progress && !progress.live ? Math.min(progress.position, progress.duration || Infinity) : null;
   const jumped = Boolean(current.jumpedAt);
   const { emojis } = currentBallot();
   return {
-    videoId, title, addedBy, clientId, jumped, votedOff, at, playedS,
+    videoId, title, addedBy, clientId, addedAt, jumped, votedOff, at, playedS,
     likers: [...likers()], voters: [...voters()], emojis: [...emojis],
   };
 }
@@ -87,6 +97,28 @@ function songRecord(votedOff, at) {
 function endSong({ votedOff = false } = {}) {
   history.push(songRecord(votedOff, Date.now()));
   current = null;
+}
+
+// Everything that has been on the TV, including the song that is there now. That one is dated by when
+// it was last heard of: a song left over from last night must not look like the start of a new party.
+function playsSoFar() {
+  if (!current?.heard) return history;
+  const at = playback?.songId === current.id ? playback.at : history.at(-1)?.at;
+  return [...history, songRecord(false, at ?? Date.now())];
+}
+
+// Keeps what played in the parties folder, and leaves an empty queue for the next party.
+function endParty() {
+  const waiting = current && !current.heard ? [current, ...queue] : queue;
+  keepParties(PARTIES_FOLDER, playsSoFar(), waiting.map(({ videoId, title, channel, addedBy }) => ({ videoId, title, channel, addedBy })));
+  current = null;
+  queue = [];
+  history = [];
+  playback = null;
+  lateUntil = 0;
+  lastJump.clear();
+  lastSeen.clear(); // last night's guests don't count in the next party's votes
+  changed();
 }
 
 function changed() {
@@ -114,12 +146,15 @@ function viewFor({ clientId, host, tvId: listenerTv }) {
   return {
     current: view(current),
     queue: queue.map(view),
+    partyOver: !current && !history.length, // nothing has played, or the party has just been ended
+    late: { on: isLate(), canChange: host },
     joinUrl: joinUrl(),
     joinName: joinName(),
     isTv: Boolean(tvId) && listenerTv === tvId,
-    wifi: listenerTv ? wifi() : undefined, // only the TV page shows it
+    wifi: wifiFor(listenerTv),
     version: listenerTv ? versions.tv : versions.guest,
     jumpWaitMs: jumpWaitMs(clientId),
+    jumpedWith: jumpedWith(clientId),
     progress: progressNow(),
     likes: current && {
       count: likers().size,
@@ -170,6 +205,15 @@ const SONGS_BETWEEN_JUMPS = 2; // so at most every third song that plays has jum
 
 function jumpWaitMs(clientId) {
   return Math.max(0, (lastJump.get(clientId) ?? 0) + JUMP_AGAIN_AFTER_MS - Date.now());
+}
+
+// The song a guest's last jump went to, while they wait for the next one.
+function jumpedWith(clientId) {
+  if (!jumpWaitMs(clientId)) return null;
+  const at = lastJump.get(clientId);
+  const song = [current, ...queue].find((s) => s?.jumpedAt === at && s.clientId === clientId)
+    ?? history.find((play) => play.jumped && play.clientId === clientId && play.at >= at);
+  return song ? { title: song.title, at } : null;
 }
 
 function checkJump(who) {
@@ -238,8 +282,26 @@ function voteWaitMs(clientId) {
   return Math.max(0, (currentBallot().tookBack.get(clientId) ?? 0) + VOTE_AGAIN_AFTER_MS - Date.now());
 }
 
+// How many phones these guests have between them. One phone can be several guests: a browser keeps
+// separate storage, and so a separate id, for tv.local, for the numeric address in the QR code and
+// for private tabs. They all come from the same network address, though.
+const countPhones = (ids) => new Set([...ids].map((id) => addresses.get(id) ?? id)).size;
+
+// Late in the evening many phones still count although their owners have left or fallen asleep, so
+// the host can turn on a mode that needs fewer votes. It ends by itself, so the next party starts as usual.
+const LATE_LASTS_MS = 12 * 60 * 60_000;
+const isLate = () => Date.now() < lateUntil;
+
+function votesNeeded(phones) {
+  const majority = Math.floor(phones / 2) + 1;
+  return isLate() ? Math.min(majority, Math.max(2, Math.ceil(phones / 3))) : majority;
+}
+
 function skipCount() {
-  return { votes: voters().size, needed: Math.floor(guests().size / 2) + 1 };
+  // A guests' page left open on the TV computer isn't a guest, unless someone votes there.
+  const tvAddress = [...listeners].find((l) => l.tvId && l.tvId === tvId)?.address;
+  const counted = [...guests()].filter((id) => voters().has(id) || !tvAddress || addresses.get(id) !== tvAddress);
+  return { votes: countPhones(voters().keys()), needed: votesNeeded(countPhones(counted)) };
 }
 
 // Runs after every vote, and as guests come and go, since that changes how many votes are needed.
@@ -469,6 +531,29 @@ function wifi() {
   }
 }
 
+// The TV shows the password only for a moment, when a guest asks for it, so that it doesn't end up in
+// every photo with the TV in it. Outside that moment it isn't sent to the TV page at all.
+const SHOW_WIFI_MS = 20_000;
+const SHOW_WIFI_AGAIN_AFTER_MS = 10_000;
+const lastWifi = new Map(); // clientId -> when
+let wifiShownUntil = 0;
+let wifiTimer = null;
+
+function showWifi(show) {
+  clearTimeout(wifiTimer);
+  wifiShownUntil = show ? Date.now() + SHOW_WIFI_MS : 0;
+  if (show) wifiTimer = setTimeout(showWifi, SHOW_WIFI_MS, false);
+  broadcast();
+}
+
+function wifiFor(isTvPage) {
+  const network = wifi();
+  if (!network) return null;
+  const leftMs = Math.max(0, wifiShownUntil - Date.now());
+  if (!isTvPage) return { leftMs };
+  return { leftMs, name: network.name, password: leftMs ? network.password : undefined };
+}
+
 // The text format phones understand as "join this network".
 function wifiQrText({ name, password }) {
   const escape = (value) => value.replace(/[\\;,:"]/g, '\\$&');
@@ -622,6 +707,7 @@ const actions = {
       ...info,
       addedBy: clean(name, 30) || 'Someone',
       clientId: who.clientId,
+      addedAt: Date.now(),
     };
     if (jump) {
       // Nobody loses their jump on a song that would play just as soon without it.
@@ -666,6 +752,27 @@ const actions = {
     }
     broadcast();
     countVotes();
+    return {};
+  },
+
+  lateMode({ on }, who) {
+    if (!who.host) throw new UserError('Only the computer that runs the party can do that.');
+    lateUntil = on ? Date.now() + LATE_LASTS_MS : 0;
+    save();
+    broadcast();
+    countVotes(); // there may already be enough votes
+    return {};
+  },
+
+  endParty(_, who) {
+    if (!who.here) throw new UserError('Only the computer that runs the party can do that.');
+    if (!current && !queue.length && !history.length) throw new UserError('There is no party to end.');
+    try {
+      endParty();
+    } catch (err) {
+      console.error(err);
+      throw new UserError('The party couldn’t be saved, so it wasn’t ended. Is the disk full?');
+    }
     return {};
   },
 
@@ -738,6 +845,28 @@ const actions = {
     return {};
   },
 
+  // Anyone who is already on the wifi can show it to someone who isn't, and put it away again.
+  showWifi({ show, tvId: sender }, who) {
+    const fromTv = Boolean(tvId) && sender === tvId;
+    if (!fromTv && !(who.clientId && (who.host || guests().has(who.clientId)))) {
+      throw new UserError('Reload the page and try again.');
+    }
+    if (!wifi()) throw new UserError('The wifi details haven’t been set up.');
+    const shown = wifiShownUntil > Date.now();
+    if (Boolean(show) === shown) return {};
+    if (show && !fromTv) {
+      if (![...listeners].some((l) => l.tvId && l.tvId === tvId)) {
+        throw new UserError('The TV isn’t connected right now. Try again in a moment.');
+      }
+      if (Date.now() - (lastWifi.get(who.clientId) ?? 0) < SHOW_WIFI_AGAIN_AFTER_MS) {
+        throw new UserError('One moment, then try again.');
+      }
+      lastWifi.set(who.clientId, Date.now());
+    }
+    showWifi(Boolean(show));
+    return {};
+  },
+
   // Any computer on the wifi can be the TV, but only one at a time: two players would
   // fight over the queue. Taking over from a running one has to be asked for.
   startTv({ tvId: id, takeOver }) {
@@ -753,6 +882,7 @@ const actions = {
   progress({ id, position, duration, live, playing, tvId: sender }) {
     if (!tvId || sender !== tvId) throw new UserError('Only the TV can do that.');
     if (current?.id !== id || !(position >= 0) || !(duration >= 0)) return {};
+    current.heard = true;
     playback = {
       songId: id,
       position: Number(position),
@@ -785,7 +915,11 @@ const actions = {
 
 const isLoopback = (addr = '') => addr === '::1' || /^(::ffff:)?127\./.test(addr);
 
-const pages = { '/': 'index.html', '/tv': 'tv.html', '/tv-app.js': 'tv-app.js', '/awards': 'awards.html' };
+// This computer also when it uses tv.local or its number address, as anyone would type them.
+const isThisComputer = (addr = '') =>
+  isLoopback(addr) || Object.values(os.networkInterfaces()).flat().some((a) => a.address === addr.replace(/^::ffff:/, ''));
+
+const pages = { '/': 'index.html', '/tv': 'tv.html', '/tv-app.js': 'tv-app.js', '/awards': 'awards.html', '/parties': 'parties.html' };
 
 function reply(res, status, body, type = 'application/json') {
   res.writeHead(status, {
@@ -809,18 +943,51 @@ async function readJson(req) {
   throw new UserError('Bad request.');
 }
 
+// Not every computer can look up .local names, and the server can't tell which. So /tv on the numeric
+// address tries the names from that computer and moves on to the first one that answers. The second is a
+// public service that turns a name with an address in it into that address; it needs internet, as YouTube does.
+function findNamePage(ip) {
+  const names = [joinName(), `http://${ip.replaceAll('.', '-')}.sslip.io${portSuffix()}`].filter(Boolean);
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>TV queue: player</title>
+<style>body { display: grid; place-content: center; min-height: 90vh; background: #111; color: #eee; font: 24px/1.5 system-ui, sans-serif; text-align: center; }</style>
+</head><body><p id="note">Opening the TV page…</p>
+<script>
+  // A picture, because browsers don't let a page read anything else from another address
+  const answers = (name) => new Promise((done) => {
+    const picture = new Image();
+    picture.onload = () => done(true);
+    picture.onerror = () => done(false);
+    setTimeout(done, 4000, false);
+    picture.src = name + '/qr.svg?' + Date.now();
+  });
+  (async () => {
+    for (const name of ${JSON.stringify(names)}) {
+      if (await answers(name)) return location.replace(name + '/tv');
+    }
+    document.getElementById('note').textContent = 'This computer can’t open the TV page. Check that it has internet, then reload.';
+  })();
+</script></body></html>`;
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://local');
   const host = isLoopback(req.socket.remoteAddress);
+  const here = isThisComputer(req.socket.remoteAddress);
   try {
+    // For everyone else these addresses don't exist.
+    const onlyHere = /^\/(api\/)?parties(\/|$)/.test(url.pathname) || url.searchParams.has('party');
+    if (onlyHere && !here) return reply(res, 404, 'Not found', 'text/plain');
+
     if (req.method === 'GET' && pages[url.pathname]) {
-      // YouTube refuses most music videos on pages opened by a numeric address, so play from the name.
-      if (url.pathname === '/tv' && /^\d+(\.\d+){3}(:|$)/.test(req.headers.host ?? '')) {
-        const target = host ? `http://localhost:${PORT}` : joinName();
-        if (target) {
-          res.writeHead(302, { Location: `${target}/tv`, 'Cache-Control': 'no-store' });
+      // YouTube refuses most music videos on pages opened by a numeric address, so play from a name.
+      const numeric = /^(\d+(?:\.\d+){3})(?::|$)/.exec(req.headers.host ?? '');
+      if (url.pathname === '/tv' && numeric) {
+        if (host) {
+          res.writeHead(302, { Location: `http://localhost:${PORT}/tv`, 'Cache-Control': 'no-store' });
           return res.end();
         }
+        return reply(res, 200, findNamePage(numeric[1]), 'text/html');
       }
       const file = pages[url.pathname];
       const type = file.endsWith('.js') ? 'text/javascript' : 'text/html';
@@ -837,12 +1004,37 @@ async function handle(req, res) {
       return reply(res, 200, qr.createSvgTag({ cellSize: 8, margin: 32, scalable: true }), 'image/svg+xml');
     }
 
+    // For the guests' page: what has been on tonight, latest first
+    if (req.method === 'GET' && url.pathname === '/api/history') {
+      const songs = latestParty(history).slice(-200).reverse();
+      return reply(res, 200, {
+        songs: songs.map(({ videoId, title, addedBy, votedOff, at, likers }) => (
+          { videoId, title, addedBy, votedOff, at, likes: likers.length }
+        )),
+      });
+    }
+
+    // ?party= is for an earlier one. Without it: this party, or the latest one until the next begins.
     if (req.method === 'GET' && url.pathname === '/api/awards') {
-      // The song on the TV counts too, dated by when it was last heard of: a song left over from
-      // last night must not look like the start of a new party.
-      const heard = playback?.songId === current?.id ? playback?.at : history.at(-1)?.at;
-      const plays = current ? [...history, songRecord(false, heard ?? Date.now())] : history;
-      return reply(res, 200, pickAwards(plays));
+      const id = url.searchParams.get('party');
+      const plays = playsSoFar();
+      if (id || plays.length) return reply(res, 200, pickAwards(id ? playsOf(PARTIES_FOLDER, id) ?? [] : plays));
+      const [latest] = listParties(PARTIES_FOLDER);
+      return reply(res, 200, pickAwards(latest ? playsOf(PARTIES_FOLDER, latest.id) : []));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/parties') {
+      const plays = playsSoFar();
+      const waiting = queue.length + (current && !current.heard ? 1 : 0);
+      return reply(res, 200, {
+        now: plays.length || waiting ? { waiting, ...(plays.length && summary(plays)) } : null,
+        parties: listParties(PARTIES_FOLDER),
+      });
+    }
+
+    if (req.method === 'GET' && url.pathname.startsWith('/api/parties/')) {
+      const party = showParty(PARTIES_FOLDER, url.pathname.slice('/api/parties/'.length));
+      return party ? reply(res, 200, party) : reply(res, 404, { error: 'That party isn’t here any more.' });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/events') {
@@ -854,10 +1046,12 @@ async function handle(req, res) {
       const listener = {
         res,
         host,
+        address: req.socket.remoteAddress.replace(/^::ffff:/, ''),
         clientId: clean(url.searchParams.get('client'), 64),
         tvId: clean(url.searchParams.get('tv'), 64),
       };
       listeners.add(listener);
+      if (listener.clientId && !host) addresses.set(listener.clientId, listener.address);
       res.on('close', () => {
         listeners.delete(listener);
         if (listener.clientId && !host) lastSeen.set(listener.clientId, Date.now());
@@ -873,7 +1067,7 @@ async function handle(req, res) {
         return reply(res, 415, { error: 'Bad request.' });
       }
       const body = await readJson(req);
-      return reply(res, 200, await actions[action](body, { host, clientId: clean(body.clientId, 64) }));
+      return reply(res, 200, await actions[action](body, { host, here, clientId: clean(body.clientId, 64) }));
     }
 
     return reply(res, 404, 'Not found', 'text/plain');

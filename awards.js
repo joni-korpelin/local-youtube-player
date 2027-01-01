@@ -1,29 +1,48 @@
 // Picks the winners for /awards from the songs that have been on the TV.
 //
-// plays: oldest first, [{ videoId, title, addedBy, clientId, votedOff, at, playedS, likers, voters, emojis }],
+// plays: oldest first, [{ videoId, title, addedBy, clientId, addedAt, votedOff, at, playedS, likers, voters, emojis }],
 // where likers and voters are [clientId, name] pairs and emojis are [emoji, count] pairs (missing for
 // songs from before they were counted). People are told apart by clientId, since
 // they change their names during the night; the latest name is shown.
 
-const NEW_PARTY_AFTER_MS = 8 * 60 * 60_000; // a break this long starts the awards over
+export const NEW_PARTY_AFTER_MS = 8 * 60 * 60_000; // a break this long starts the awards over
 
 const some = (count, one, many = `${one}s`) => `${count.toLocaleString('en-GB')} ${count === 1 ? one : many}`;
-const emojiCount = ({ emojis = [] }) => emojis.reduce((sum, [, count]) => sum + count, 0);
+export const emojiCount = ({ emojis = [] }) => emojis.reduce((sum, [, count]) => sum + count, 0);
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
-function sinceLastBreak(plays) {
-  let first = plays.length - 1;
-  while (first > 0 && plays[first].at - plays[first - 1].at < NEW_PARTY_AFTER_MS) first--;
-  return plays.slice(Math.max(first, 0));
+// Splits the songs into parties, in case nobody ended one before the next began.
+export function splitParties(plays) {
+  const parts = [];
+  for (const play of plays) {
+    const last = parts.at(-1)?.at(-1);
+    if (last && play.at - last.at < NEW_PARTY_AFTER_MS) parts.at(-1).push(play);
+    else parts.push([play]);
+  }
+  // Starting the app the next day plays what was left in the queue. That isn't a party of its own
+  // until someone adds a song. (Songs from before addedAt was saved count as left over.)
+  const parties = [];
+  for (const part of parts) {
+    const before = parties.at(-1);
+    if (before && part.every((play) => (play.addedAt ?? 0) - before.at(-1).at < NEW_PARTY_AFTER_MS)) before.push(...part);
+    else parties.push(part);
+  }
+  return parties;
 }
 
-export function pickAwards(allPlays) {
-  const plays = sinceLastBreak(allPlays);
+export const latestParty = (plays) => splitParties(plays).at(-1) ?? [];
 
+export function latestNames(plays) {
   const names = new Map();
   for (const { clientId, addedBy, likers, voters } of plays) {
     for (const [id, name] of [[clientId, addedBy], ...likers, ...voters]) names.set(id, name);
   }
+  return names;
+}
+
+export function pickAwards(allPlays) {
+  const plays = latestParty(allPlays);
+  const names = latestNames(plays);
 
   // Everyone who shares the top spot wins. ids(play) gives a person once per point.
   function topPeople(ids) {
