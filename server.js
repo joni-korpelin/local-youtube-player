@@ -1046,7 +1046,7 @@ async function handle(req, res) {
 
     if (req.method === ‘GET’ && url.pathname.startsWith(`${BASE_PATH}/api/parties/`)) {
       const party = showParty(PARTIES_FOLDER, url.pathname.slice(`${BASE_PATH}/api/parties/`.length));
-      return party ? reply(res, 200, party) : reply(res, 404, { error: ‘That party isn’t here any more.’ });
+      return party ? reply(res, 200, party) : reply(res, 404, { error: "That party isn’t here any more." });
     }
 
     if (req.method === 'GET' && url.pathname === `${BASE_PATH}/api/events`) {
