@@ -785,6 +785,7 @@ const actions = {
 // ---------- http ----------
 
 const isLoopback = (addr = '') => addr === '::1' || /^(::ffff:)?127\./.test(addr);
+const realIp = (req) => req.headers['x-real-ip'] || req.socket.remoteAddress;
 
 const pages = {
   [`${BASE_PATH}/`]: 'index.html',
@@ -817,7 +818,7 @@ async function readJson(req) {
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://local');
-  const host = isLoopback(req.socket.remoteAddress);
+  const host = isLoopback(realIp(req));
   try {
     if (req.method === 'GET' && pages[url.pathname]) {
       // YouTube refuses most music videos on pages opened by a numeric address, so play from the name.
