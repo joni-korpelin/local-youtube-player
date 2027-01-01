@@ -82,7 +82,7 @@
 </main>
 
 <script type="module">
-  import { BANANA, DANCE, SPLAT } from '/tv-app.js';
+  const { BANANA, DANCE, SPLAT } = await import(BASE_PATH + '/tv-app.js');
 
   document.head.append(Object.assign(document.createElement('style'), { textContent: DANCE }));
 
@@ -101,7 +101,7 @@
   let step = 0; // 0 is the opening, then two steps for each award (name, winner), then the list
 
   async function load() {
-    const res = await fetch('/api/awards');
+    const res = await fetch(BASE_PATH + '/api/awards');
     if (!res.ok) throw new Error(`The server answered ${res.status}`);
     results = await res.json();
   }

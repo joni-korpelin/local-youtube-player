@@ -10,6 +10,7 @@ import qrcode from 'qrcode-generator';
 import { pickAwards } from './awards.js';
 
 const PORT = Number(process.env.PORT) || 8080;
+const BASE_PATH = (process.env.BASE_PATH || '').replace(/\/+$/, ''); // e.g. '/youtube', empty for root
 const NAME = `${process.env.NAME || 'tv'}.local`; // what guests type, e.g. http://tv.local
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STATE_FILE = process.env.STATE_FILE || path.join(ROOT, 'queue.json');
@@ -396,11 +397,11 @@ const portSuffix = () => (onPort80 ? '' : `:${PORT}`);
 // The QR code uses the numeric address: nobody types it, and older Androids can't look up .local names.
 function joinUrl() {
   const ip = lanAddress();
-  return ip ? `http://${ip}${portSuffix()}` : null;
+  return ip ? `http://${ip}${portSuffix()}${BASE_PATH}/` : null;
 }
 
 function joinName() {
-  return announced.active ? `http://${NAME}${portSuffix()}` : null;
+  return announced.active ? `http://${NAME}${portSuffix()}${BASE_PATH}/` : null;
 }
 
 // Announce NAME on the wifi through macOS's own Bonjour tool. If that isn't possible
@@ -785,7 +786,12 @@ const actions = {
 
 const isLoopback = (addr = '') => addr === '::1' || /^(::ffff:)?127\./.test(addr);
 
-const pages = { '/': 'index.html', '/tv': 'tv.html', '/tv-app.js': 'tv-app.js', '/awards': 'awards.html' };
+const pages = {
+  [`${BASE_PATH}/`]: 'index.html',
+  [`${BASE_PATH}/tv`]: 'tv.html',
+  [`${BASE_PATH}/tv-app.js`]: 'tv-app.js',
+  [`${BASE_PATH}/awards`]: 'awards.html',
+};
 
 function reply(res, status, body, type = 'application/json') {
   res.writeHead(status, {
@@ -815,19 +821,23 @@ async function handle(req, res) {
   try {
     if (req.method === 'GET' && pages[url.pathname]) {
       // YouTube refuses most music videos on pages opened by a numeric address, so play from the name.
-      if (url.pathname === '/tv' && /^\d+(\.\d+){3}(:|$)/.test(req.headers.host ?? '')) {
+      if (url.pathname === `${BASE_PATH}/tv` && /^\d+(\.\d+){3}(:|$)/.test(req.headers.host ?? '')) {
         const target = host ? `http://localhost:${PORT}` : joinName();
         if (target) {
-          res.writeHead(302, { Location: `${target}/tv`, 'Cache-Control': 'no-store' });
+          res.writeHead(302, { Location: `${target}${BASE_PATH}/tv`, 'Cache-Control': 'no-store' });
           return res.end();
         }
       }
       const file = pages[url.pathname];
       const type = file.endsWith('.js') ? 'text/javascript' : 'text/html';
-      return reply(res, 200, fs.readFileSync(path.join(ROOT, 'public', file)), type);
+      let content = fs.readFileSync(path.join(ROOT, 'public', file), 'utf8');
+      if (type === 'text/html') {
+        content = content.replace('<head>', `<head>\n<script>const BASE_PATH=${JSON.stringify(BASE_PATH)};</script>`);
+      }
+      return reply(res, 200, content, type);
     }
 
-    if (req.method === 'GET' && (url.pathname === '/qr.svg' || url.pathname === '/wifi.svg')) {
+    if (req.method === 'GET' && (url.pathname === `${BASE_PATH}/qr.svg` || url.pathname === `${BASE_PATH}/wifi.svg`)) {
       const network = wifi();
       const target = url.pathname === '/qr.svg' ? joinUrl() : network && wifiQrText(network);
       if (!target) return reply(res, 404, 'Not available', 'text/plain');
@@ -837,7 +847,7 @@ async function handle(req, res) {
       return reply(res, 200, qr.createSvgTag({ cellSize: 8, margin: 32, scalable: true }), 'image/svg+xml');
     }
 
-    if (req.method === 'GET' && url.pathname === '/api/awards') {
+    if (req.method === 'GET' && url.pathname === `${BASE_PATH}/api/awards`) {
       // The song on the TV counts too, dated by when it was last heard of: a song left over from
       // last night must not look like the start of a new party.
       const heard = playback?.songId === current?.id ? playback?.at : history.at(-1)?.at;
@@ -845,7 +855,7 @@ async function handle(req, res) {
       return reply(res, 200, pickAwards(plays));
     }
 
-    if (req.method === 'GET' && url.pathname === '/api/events') {
+    if (req.method === 'GET' && url.pathname === `${BASE_PATH}/api/events`) {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-store',
@@ -866,7 +876,8 @@ async function handle(req, res) {
       return countVotes();
     }
 
-    const action = url.pathname.startsWith('/api/') && url.pathname.slice(5);
+    const apiPrefix = `${BASE_PATH}/api/`;
+    const action = url.pathname.startsWith(apiPrefix) && url.pathname.slice(apiPrefix.length);
     if (req.method === 'POST' && action && Object.hasOwn(actions, action)) {
       // Requiring JSON stops other websites from posting here through a guest's browser.
       if (!req.headers['content-type']?.startsWith('application/json')) {
@@ -905,7 +916,7 @@ function ready() {
   console.log(`
   Guests:  ${joinUrl() ?? 'no wifi address found, connect this computer to the network'}
   TV:      the same address with /tv, on the computer connected to the TV
-           (http://localhost:${PORT}/tv if that is this one)
+           (http://localhost:${PORT}${BASE_PATH}/tv if that is this one)
 `);
   announce(lanAddress());
   stayAwake();
